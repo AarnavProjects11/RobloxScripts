@@ -1,1 +1,112 @@
-IyBXYXIgVHljb29uIChwbGFjZUlkIDQ2Mzk2MjU3MDcpIC0gcmV2ZXJzZWQgbm90ZXMKClNhdmVkIHNvIGEgbGF0ZXIgc2Vzc2lvbiBjYW4gY29udGludWUgd2l0aG91dCByZS1yZXZlcnNpbmcuCgojIyBCYXNlIGxheW91dAotIGBXb3Jrc3BhY2UuVHljb29uLlR5Y29vbnMuPHRlYW0+YCBpcyB0aGUgcGxheWVyJ3MgYmFzZSAodGVhbSAiR29sZiIgZm9yIDAwMFBZb3VUdWJlcl9BTFQyIC8gQmFjb25fWVQyNzM3KS4KICBJdCBoYXMgYXR0cmlidXRlcyBgT3duZXI9PHVzZXJuYW1lPmAgYW5kIGBMb2FkZWQ9dHJ1ZWAuCi0gYHR5LlB1cmNoYXNlZE9iamVjdHNgIGhvbGRzIGJvdWdodCBtb2RlbHMgKFN0YXJ0VHljb29uLCBwbGFua3MsIFB1bXAxLCBQdW1wMiwgLi4uKS4KLSBgdHkuVW5wdXJjaGFzZWRCdXR0b25zYCBob2xkcyB0aGUgYnV0dG9ucyB0aGF0IGNhbiBiZSBib3VnaHQgbm93IChkZXBlbmRlbmNpZXMgYXJlIGFscmVhZHkgbWV0KS4KICBXaGVuIGEgYnV0dG9uIGlzIGJvdWdodCB0aGUgc2VydmVyIGRlc3Ryb3lzIGl0cyBtb2RlbCAocmVtb3ZlcyBpdCBmcm9tIGBVbnB1cmNoYXNlZEJ1dHRvbnNgKS4KLSBCdXR0b25UeXBlIHZhbHVlcyBzZWVuOiBDYXNoIChjYXNoIHByaWNlKSwgUmViaXJ0aCAoeWVsbG93IHBhZDsgYFByaWNlYCBhdHRyIGlzIDAgYW5kIHRoZQogIFByaWNlIGxhYmVsIHRleHQgaXMgdGhlIFJlYmlydGhzIG5lZWRlZCwgZS5nLiAiMSBSZWJpcnRoIiwgIjMgUmViaXJ0aHMiOyB0b3VjaCA9IGZyZWUgdW5sb2NrKSwKICBPcGVyYXRpb24gKFByaWNlIDE1MDAwMCwgbGFiZWwgW09QRVJBVElPTl07IG5lZWRzIGFuIG9wZXJhdGlvbiwgc2tpcHBlZCksIEdhbWVwYXNzLCBHcm91cCwKICBSZXdhcmQuIFRoZSBzY3JpcHQgYnV5cyBDYXNoIGJ1dHRvbnMgQU5EIHVubG9ja3MgUmViaXJ0aCBidXR0b25zIHdoZW4gUmViaXJ0aHMgPj0gbmVlZAogIChwYXJzZWQgZnJvbSB0aGUgUHJpY2UgVGV4dExhYmVsKS4gRWFjaCB1bmxvY2sgYWRkcyBuZXcgZGVwZW5kZW50IGJ1dHRvbnMgdG8KICBVbnB1cmNoYXNlZEJ1dHRvbnMgKGUuZy4gTWVkYmF5IFN0YXJ0IC0+IE1lZGJheSBCZWRzL1N0cmV0Y2hlcnMvRGVjb3IvTWVka2l0IEdpdmVyOwogIFBhcnRzRmFjdG9yeUZsb29yMSAtPiBGYWN0b3J5IEdhcmFnZSBEb29ycy9MYW5kIFN0YXJ0L1dhbGxzOyB0aG9zZSBwYWRzIGFyZSBmYXIgYWNyb3NzIHRoZSBtYXAKICBidXQgcGF0aGZpbmRpbmcgcmVhY2hlcyB0aGVtIG9uIGZvb3QpLgotIEJ1dHRvbiBhdHRyaWJ1dGVzOiBgUHJpY2VgLCBgQnV0dG9uVHlwZWAgKENhc2ggLyBHYW1lcGFzcyAvIE1lZGFsIC8gLi4uKSwgYE1vbmV5R2l2ZXJgLAogIGBDb3VudHNUb3dhcmRDb21wbGV0aW9uYCwgYERlcGVuZGVuY2llc2AsIGBHYW1lcGFzc2AsIHNvbWV0aW1lcyBgVGltZUdhdGVFeHBpcmVzQXRgLgogIEVhY2ggYnV0dG9uIG1vZGVsIGhhcyBhIGBQYXJ0YCBwYWQgYW5kIGFuIGludmlzaWJsZSBgR3JhZGllbnRgIHBhcnQgKENhblRvdWNoLCBUb3VjaFRyYW5zbWl0dGVyKS4KCiMjIEluY29tZQotIGBDYXNoVG9Db2xsZWN0YCAocGxheWVyIGF0dHJpYnV0ZSkgaXMgdGhlIHBlbmRpbmcgaW5jb21lIHBvb2wuCi0gVG91Y2hpbmcgYHR5LkVzc2VudGlhbHMuQ2FzaEdpdmVyTWFpbjEuQ2FzaENvbGxlY3Rvci5Db2xsZWN0b3JgIG1vdmVzIENhc2hUb0NvbGxlY3QgaW50bwogIGBsZWFkZXJzdGF0cy5DYXNoYCBhbmQgcmVzZXRzIHRoZSBhdHRyaWJ1dGUgdG8gMC4gVGVsZXBvcnRpbmcgdGhlIEhSUCBvbnRvIHRoZSBDb2xsZWN0b3IgcGFydCB3b3Jrcy4KLSBNYW51YWwgcHVtcDogYFJlcGxpY2F0ZWRTdG9yYWdlLlBhY2thZ2VzLktuaXQuU2VydmljZXMuQmFzZVNlcnZpY2UuUkYuTWFudWFsUHVtcFN0cm9rZTpJbnZva2VTZXJ2ZXIocHVtcE1vZGVsLCB0cnVlKWAKICBhZGRzIGBQYWlkYCB0byBDYXNoVG9Db2xsZWN0LiBTZXJ2ZXIgcmF0ZS1saW1pdHMgcmFwaWQgY2FsbHM7IGFib3V0IDAuNSBzIGJldHdlZW4gc3Ryb2tlcyB3b3Jrcy4KLSBgQmFzZUluY29tZWAgKHBsYXllciBhdHRyaWJ1dGUpIGlzIHRoZSBwYXNzaXZlIGluY29tZSByYXRlIGZyb20gYm91Z2h0IE1vbmV5R2l2ZXIgb2JqZWN0cy4KCiMjIEJ1eWluZwotIFRoZXJlIGlzIG5vIGJ1eSByZW1vdGUuIFdhbGtpbmcgdGhlIGNoYXJhY3RlciBvbnRvIHRoZSBidXR0b24ncyBgR3JhZGllbnRgIHBhcnQgdHJpZ2dlcnMgdGhlCiAgc2VydmVyJ3MgVG91Y2hlZCBoYW5kbGVyIGFuZCB0aGUgcHVyY2hhc2UgY29tcGxldGVzIGluIGFib3V0IDEtMyBzLgotIFRlbGVwb3J0aW5nIGRpcmVjdGx5IG9udG8gdGhlIHBhZCBkb2VzIG5vdCBmaXJlIFRvdWNoZWQgcmVsaWFibHkuIFRlbGVwb3J0IDMuMiBzdHVkcyB0byB0aGUgc2lkZQogIGFuZCBgSHVtYW5vaWQ6TW92ZVRvYCBvbnRvIHRoZSBwYWQuIExlZ3MgdG91Y2hpbmcgdGhlIEdyYWRpZW50IHBhcnQgaXMgd2hhdCBmaXJlcyBpdC4KLSBgUkYuQnV5QnV0dG9uVXBncmFkZSgiUHVtcE11bHRpcGxpZXIiKWAgcmV0dXJucyB0cnVlIGFuZCBkZWR1Y3RzIENhc2ggKDEwMCwgNTAwLCAyMDAwLCAuLi4gdXAgdG8gMTAgbGV2ZWxzKS4KLSBPdGhlciByZW1vdGVzOiBgUkYuUmVxdWVzdEJhc2VCdXR0b25MaXN0YCwgYFJGLlJlcXVlc3RDbGFpbUJhc2VgLCBgUkYuUmVxdWVzdEF1dG9DbGFpbUJhc2VgLAogIGBSRi5SZXF1ZXN0UGluUmVzb3VyY2VgLCBgUkYuUmVxdWVzdFJlYmlydGhgLCBgUkYuUlAuQ29tcGxldGlvblBlcmNlbnRhZ2VgLgotIEdhbWVwYXNzIGJ1dHRvbnMgKGUuZy4gIlNwZWVkeSBPaWwgRXh0cmFjdG9yIiwgZ2FtZXBhc3MgMTY2OTk0NTcpIGNhbm5vdCBiZSBib3VnaHQgd2l0aCBDYXNoLgogIFJlYmlydGggaXMgYXV0b21hdGVkIGJ5IHRoZSBwYW5lbCdzIEF1dG8gUmViaXJ0aCBzd2l0Y2ggKHNlZSBiZWxvdykuCgojIyBSZWJpcnRoCi0gYEJhc2VTZXJ2aWNlLlJGLlJlcXVlc3RSZWJpcnRoOkludm9rZVNlcnZlcigpYCB0YWtlcyBubyBhcmd1bWVudHMuIEl0IG5lZWRzIHRoZSBwbGF5ZXIgaW5zaWRlCiAgdGhlaXIgYmFzZSBhbmQgYGxlYWRlcnN0YXRzLkNhc2ggPj0gUmViaXJ0aHMuR2V0Q29zdChSZWJpcnRocyArIDEpYAogIChgcmVxdWlyZShSZXBsaWNhdGVkU3RvcmFnZS5TaGFyZWQuRGF0YS5SZWJpcnRocykuR2V0Q29zdChuKWA6IDEgLT4gMCwgMiAtPiA1MDAwMDAsCiAgMyAtPiA2MDAwMDAsIHRoZW4gKzEwMDAwMCBwZXIgc3RlcCkuIFJldHVybnMgdHdvIHRydXRoeSB2YWx1ZXMgb24gc3VjY2VzcwogIChjbGllbnQ6IGBsb2NhbCBvaywgZGF0YSwgZXJyID0gQmFzZVNlcnZpY2U6UmVxdWVzdFJlYmlydGgoKTphd2FpdCgpYCksIG9yIGFuIGVycm9yIHN0cmluZzoKICBgIk5vdEluQmFzZSJgICgiWW91IGNhbiBvbmx5IHJlYmlydGggYXQgeW91ciBiYXNlISIpIG9yIGAiTm90RW5vdWdoQ2FzaCJgLgotIFNlcnZlciBkb2VzIG5vdCByZXF1aXJlIDEwMCUgYmFzZSBjb21wbGV0aW9uOyB0aGUgQXV0byBSZWJpcnRoIHN3aXRjaCB3YWl0cyBmb3IgdGhhdCBpdHNlbGYKICAobm8gcmVhY2hhYmxlIENhc2ggYnV0dG9uIGFuZCBubyBSZWJpcnRoIGJ1dHRvbiB3aXRoIGl0cyBuZWVkIG1ldCkuCi0gYEJhc2VTZXJ2aWNlLlJQLkNvbXBsZXRpb25QZXJjZW50YWdlYCBpcyBhIGNvbW0gUmVtb3RlUHJvcGVydHkgKFJlbW90ZUV2ZW50KSwgbm90IHJlYWRhYmxlIG9uCiAgZGVtYW5kLiBgQmFzZUNvbnRyb2xsZXIuT3duZWRQdXJjaGFzZXNgIGlzIHRoZSBwdXJjaGFzZWQtYnV0dG9ucyBtYXA7CiAgYFJGLlJlcXVlc3RCYXNlQnV0dG9uTGlzdGAgcmV0dXJucyBhbGwgMzM2IGJ1dHRvbiBuYW1lcyBvZiB0aGUgYmFzZS4KLSBSZWJpcnRoIGJ1dHRvbnMgbmVlZGluZyBtb3JlIFJlYmlydGhzIChlLmcuICIzIFJlYmlydGhzIikgb25seSBiZWNvbWUgdG91Y2hhYmxlIHdoZW4KICBgbGVhZGVyc3RhdHMuUmViaXJ0aHNgIHJlYWNoZXMgdGhhdCBjb3VudC4KCiMjIFNjcmlwdAotIGB0eWNvb25fYXV0b2NvbXBsZXRlLmx1YWA6IG9uLXNjcmVlbiBwYW5lbCB3aXRoIGFuIEF1dG8gQ29tcGxldGUgb24vb2ZmIHN3aXRjaCwgYQogIFRlbGVwb3J0IC8gV2FsayBidXktbW9kZSBzZWxlY3RvciBhbmQgbGl2ZSBzdGF0dXMgKENhc2gsIFBlbmRpbmcsIEJ1dHRvbnMsIERvaW5nKS4KICAtIFB1bXAgbW9kZTogc3Ryb2tlcyB2aWEgYE1hbnVhbFB1bXBTdHJva2VgLCBjb2xsZWN0cyBhdCB0aGUgYmFzZSBgQ29sbGVjdG9yYC4KICAtIFBpY2tzIHRoZSBiZXN0IGFmZm9yZGFibGUgQ2FzaCBidXR0b24gKE1vbmV5R2l2ZXIgZmlyc3QsIHRoZW4gQ291bnRzVG93YXJkQ29tcGxldGlvbiwKICAgIHRoZW4gbG93ZXN0IHByaWNlKSBhbmQgYnV5cyBgUHVtcE11bHRpcGxpZXJgIHVwZ3JhZGVzIHdoZW4gbm8gYnV0dG9uIGlzIGJ1eWFibGUuCiAgLSBUZWxlcG9ydCBtb2RlOiB0ZWxlcG9ydHMgYmVzaWRlIHRoZSBwYWQgYW5kIHNsaWRlcyBvbnRvIHRoZSBgR3JhZGllbnRgIHBhcnQuCiAgLSBXYWxrIG1vZGU6IGBQYXRoZmluZGluZ1NlcnZpY2VgIChBZ2VudFJhZGl1cyAyLCBBZ2VudEhlaWdodCA1LCBBZ2VudENhbkp1bXAsIFdheXBvaW50U3BhY2luZyAzKQogICAgd2l0aCBgTW92ZVRvYCB3YXlwb2ludHMgYW5kIFBhdGguQmxvY2tlZCBkZXRlY3Rpb24uIEl0IGp1bXBzIG9uIGp1bXAgd2F5cG9pbnRzLCBhbmQgd2hlbiBzdHVjawogICAgZm9yIDAuOSBzIGl0IGp1bXBzLCB0aGVuIHNpZGVzdGVwcywgdGhlbiBhc2tzIGZvciBhIGZyZXNoIHBhdGguIEl0IHdhbGtzIHRvIHRoZSBtb25leSBjb2xsZWN0b3IKICAgIHRvbywgYW5kIG5ldmVyIHRlbGVwb3J0cyBpbiBXYWxrIG1vZGUuCiAgICBDbGltYmluZyBpcyBkaXNhYmxlZCB3aGlsZSB3YWxraW5nIChsYWRkZXJzIHRyYXAgYE1vdmVUb2ApLiBCdXR0b25zIHdpdGggbm8gcGF0aCBhcmUgc2tpcHBlZAogICAgZm9yIDYwIHMgYW5kIHN0dWNrIG9uZXMgZm9yIDMwIHMsIHNvIGl0IG1vdmVzIG9uIHRvIHRoZSBuZXh0IGFmZm9yZGFibGUgYnV0dG9uLgogIC0gVGhlIGNvbGxlY3RvciBpcyBvbmx5IHZpc2l0ZWQgd2hlbiB0aGUgY2FzaCBvbiBoYW5kIGNhbm5vdCBidXkgdGhlIG5leHQgYnV0dG9uLiBJZiBhIGJ1dHRvbgogICAgaXMgYWZmb3JkYWJsZSwgaXQgd2Fsa3Mgb3IgdGVsZXBvcnRzIHN0cmFpZ2h0IHRvIGl0LiBQdW1waW5nIGhhcHBlbnMgb25seSB3aGVuIG5vIGJ1dHRvbiBpcwogICAgYWZmb3JkYWJsZSB5ZXQuCiAgLSBGaW5kcyB0aGUgYmFzZSBieSB0aGUgYE93bmVyYCBhdHRyaWJ1dGUgZWFjaCBsb29wLCBzbyBpdCBmb2xsb3dzIHRlYW0gY2hhbmdlcy4KICAtIFdhbGsgU3BlZWQgcm93OiBgLWAgYW5kIGArYCBidXR0b25zIChzdGVwcyBvZiA0KSBhbmQgYSBudW1iZXIgYm94IHNldCBgSHVtYW5vaWQuV2Fsa1NwZWVkYAogICAgKDEgdG8gMTAwMCkuIFRoZSBzcGVlZCBpcyByZS1hcHBsaWVkIGV2ZXJ5IHRpY2ssIHNvIGl0IHN1cnZpdmVzIHJlc3Bhd25zLgogIC0gQnV5IG1vZGUgYW5kIHdhbGsgc3BlZWQgYXJlIHNhdmVkIGluIGBnZXRnZW52KCkuVHljb29uQXV0b1NhdmVkYCwgc28gYSBzY3JpcHQgcmVsb2FkIG9yCiAgICBhdXRvIHJlLXJ1biBrZWVwcyB0aGUgY2hvc2VuIG1vZGUgYW5kIHNwZWVkLgogIC0gVGhlIGJ1dHRvbiBjaG9vc2VyIChgcGlja0J1dHRvbmApIHVzZXMgdGllcnM6IDAgPSBDYXNoIGJ1dHRvbnMgd2l0aCBhdHRyaWJ1dGUgTW9uZXlHaXZlcgogICAgKGluY29tZSBmaXJzdCksIDEgPSBmcmVlIFJlYmlydGggdW5sb2NrcywgMiA9IG90aGVyIENhc2ggYnV0dG9ucyAoZ3VucywgZGVjb3IsIC4uLikuCiAgICBJbnNpZGUgYSB0aWVyIHRoZSBORUFSRVNUIGJ1dHRvbiB0byB0aGUgY2hhcmFjdGVyIHdpbnMgKGRpc3RhbmNlIHRvIGl0cyBHcmFkaWVudCBwYXJ0KSwKICAgIHRoZW4gbG93ZXN0IHByaWNlLiBXaXRob3V0IGEgY2hhcmFjdGVyIHBvc2l0aW9uOiB0aWVyIC0+IENvdW50c1Rvd2FyZENvbXBsZXRpb24gLT4gcHJpY2UuCiAgLSBXYWxrIG1vZGUgc3RhaXJzOiBSb2Jsb3ggcGF0aGZpbmRpbmcgaGFzIG5vIHJvdXRlIG9uIHVwcGVyIGZsb29ycyBvZiB0aGlzIGJhc2UgKENvbXB1dGVBc3luYwogICAgcmV0dXJucyBOb1BhdGggdG8gcGFkcyBhYm92ZSBncm91bmQpLiBUaGUgcGh5c2ljYWwgc3RhaXJzIGRvIGV4aXN0LiBjbGltYlN0YWlyc09uY2UoKSBmaW5kcwogICAgbW9kZWxzIG5hbWVkICpTdGFpcnMqIGluIFB1cmNoYXNlZE9iamVjdHMsIGdyb3VwcyB0aGVpciBzbWFsbCBmbGF0IGxhbmRpbmcgcGFydHMgYnkgaGVpZ2h0LAogICAgd2Fsa3MgKHBhdGhmaW5kaW5nKSB0byB0aGUgbGFuZGluZyBvbiB0aGUgY3VycmVudCBmbG9vciwgdGhlbiBzdGVlcnMgdGhlIGh1bWFub2lkIHVwIGVhY2gKICAgIGZsaWdodCAoTW92ZVRvIG9uIHRoZSBuZXh0IGxhbmRpbmcgc3BvdCkuIEEgbGV2ZWwgY2FuIGhhdmUgdHdvIGxhbmRpbmdzICh0d28gZmxpZ2h0cyk7IHRyeQogICAgdGhlIHJlYWNoYWJsZSAvIGZhcnRoZXN0IHNwb3QgZmlyc3QuIFZlcmlmaWVkOiBncm91bmQgLT4geTE2NCAtPiB5MTgzIC0+IHkyMDcgKHJvb2YpLCBhbmQgdGhlCiAgICBjb2xsZWN0b3IgZGVzY2VudCByZXVzZXMgdGhlIHNhbWUgcm91dGluZSB3aXRoIGRvd249dHJ1ZS4gTm90ZTogZ3JhYiB0aGUgSFJQIFkgYXQgdGhlIHN0YXJ0CiAgICAobnVtYmVyKSwgbm90IGhycDAuUG9zaXRpb24uWSBsYXRlciAoc2FtZSBpbnN0YW5jZSA9IGN1cnJlbnQgcG9zaXRpb24gPSBhbHdheXMgZXF1YWwpLgogICAgV2Fsa2luZyBwYXRoIGZyb20gYW4gdXBwZXIgZmxvb3IgY2FuIGFsc28gYmUgYSBib2d1cyBqdW1wLWRvd24gcm91dGUsIHNvIHdhbGtUbyB0YWtlcyB0aGUKICAgIHN0YWlycyBkb3duIGZpcnN0IHdoZW5ldmVyIGRlc3QgaXMgOCsgc3R1ZHMgYmVsb3cgdGhlIGNoYXJhY3Rlci4KICAtIFdhbGsgbW9kZSBjb2xsZWN0b3I6IHRoZSBDb2xsZWN0b3IgaXMgYSB+Ni40IHN0dWQgYmxvY2sgYW5kIHRoZSBjaGFyYWN0ZXIgY2FuIHN0YW5kIGluc2lkZQogICAgaXQ7IHdhbGtpbmcgaW5zaWRlIGl0IGZpcmVzIG5vIFRvdWNoLiBTbyB3YWxrIG1vZGUgc3RlcHMgT1VUIHBhc3QgdGhlIGVkZ2UgKH41LjUgc3R1ZHMgZnJvbQogICAgY2VudGVyKSwgdGhlbiB3YWxrcyBiYWNrIGludG8gaXQuIFRlc3RlZDogY2FzaCBqdW1wZWQgKzIxN2sgYW5kIGN0YyByZXNldC4KICAtIFRlbGVwb3J0IG1vZGUgY29sbGVjdHMgYnkgbGlmdGluZyA2IHN0dWRzIGFib3ZlIHRoZSBDb2xsZWN0b3IgYW5kIGxhbmRpbmcgb24gaXQgYWdhaW46CiAgICBzdGFuZGluZyBzdGlsbCBvbiB0aGUgQ29sbGVjdG9yIGRvZXMgbm90IGZpcmUgYSBuZXcgVG91Y2hlZCBldmVudCBhZnRlciBhIFJlYmlydGguCiAgLSBTdGFuZCBtb2RlICh0aGlyZCBCdXkgTWV0aG9kIGJ1dHRvbik6IHNhdmVzIHRoZSBjdXJyZW50IENGcmFtZSBhcyBhbmNob3IgYW5kIG5ldmVyIHdhbGtzLgogICAgQnV5aW5nIGFuZCBjb2xsZWN0aW5nIHN0aWxsIG5lZWQgYSByZWFsIHRvdWNoIChNYWRpdW0ncyBgZmlyZXRvdWNoaW50ZXJlc3RgIGlzIGNsaWVudC1vbmx5IGFuZAogICAgdGhlIHNlcnZlciBpZ25vcmVzIGl0KSwgc28gaXQgZHJvcHMgb250byB0aGUgcGFkLCB0aGVuIHNuYXBzIGJhY2sgdG8gdGhlIGFuY2hvciBhdCBvbmNlLgogICAgSXQgYnV5cyBldmVyeSBhZmZvcmRhYmxlIGJ1dHRvbiBpbiBvbmUgYmF0Y2gsIGJ1eXMgYWxsIGFmZm9yZGFibGUgUHVtcE11bHRpcGxpZXIgbGV2ZWxzLAogICAgYW5kIHN0cm9rZXMgZXZlcnkgb3duZWQgcHVtcCAoUHVtcDEuLk4pIGluIGEgcXVpY2sgbG9vcC4gUE8gd2VudCA4NSAtPiAxMDUgaW4gYWJvdXQgMjQgcy4KICAtIE1pbmltaXplIGJ1dHRvbiBjb2xsYXBzZXMgdGhlIHBhbmVsIHRvIGEgc21hbGwgcGlsbDsgZHJhZyB0aGUgaGVhZGVyIHRvIG1vdmUgaXQuCiAgLSBBdXRvIFJlYmlydGggc3dpdGNoIChzYXZlZCBhcyBgVHljb29uQXV0b1NhdmVkLmF1dG9SZWJpcnRoYCwgYFR5Y29vbkF1dG9VSS5zZXRBdXRvUmViaXJ0aGApOgogICAgdGhlIGJhc2UgY291bnRzIGFzIGNvbXBsZXRlIHdoZW4gbm8gcmVhY2hhYmxlIENhc2ggYnV0dG9uIGFuZCBubyBSZWJpcnRoIGJ1dHRvbiB3aXRoIGl0cwogICAgcmVxdWlyZW1lbnQgbWV0IGlzIGxlZnQuIEEgd2FsayBidXR0b24gdGhhdCBmYWlscyAzIHRpbWVzIGlzIG1hcmtlZCB1bnJlYWNoYWJsZSBmb3IgdGhhdCBiYXNlCiAgICAocmVhY2hGYWlscyAvIHVucmVhY2hhYmxlKSBzbyBpdCBkb2VzIG5vdCBibG9jayBjb21wbGV0aW9uLiBBZnRlciAxNSBzIGlkbGUgb24gYSBjb21wbGV0ZQogICAgYmFzZTogaWYgQ2FzaCA8IG5leHQgUmViaXJ0aCBjb3N0IGl0IGtlZXBzIHB1bXBpbmcvY29sbGVjdGluZyBhbmQgc2hvd3MKICAgICJFYXJuaW5nIGZvciBSZWJpcnRoOiAkeCAvICR5Ijsgb3RoZXJ3aXNlIGl0IGNhbGxzIFJlcXVlc3RSZWJpcnRoLiBPbiAiTm90SW5CYXNlIiBpdCBnb2VzIGJhY2sKICAgIHRvIGEgYmFzZSBDb2xsZWN0b3IgZmlyc3QuIE9uIHN1Y2Nlc3MgaXQgd2FpdHMgZm9yIHRoZSBSZWJpcnRoIHRvIGFwcGx5IGFuZCB0aGUgbmV3IGJhc2UKICAgIGJ1dHRvbnMgdG8gYXBwZWFyLCBjbGVhcnMgc2tpcHMgYW5kIGtlZXBzIHJ1bm5pbmcgZm9yIHRoZSBuZXh0IFJlYmlydGguIFdpdGggdGhlIHN3aXRjaCBvZmYsCiAgICBhIGNvbXBsZXRlIGJhc2Ugc3RvcHMgdGhlIHNjcmlwdCAoIkRvbmU6IGJhc2UgY29tcGxldGUiKS4KLSBDaGVja2VkIGluIGdhbWUgd2l0aCBNYWRpdW0gKGNsaWVudCAyNDQ5Nik6IGJvdGggYnV5IG1vZGVzIGJvdWdodCBidXR0b25zLgo=
+# War Tycoon (placeId 4639625707) - reversed notes
+
+Saved so a later session can continue without re-reversing.
+
+## Base layout
+- `Workspace.Tycoon.Tycoons.<team>` is the player's base (team "Golf" for 000PYouTuber_ALT2 / Bacon_YT2737).
+  It has attributes `Owner=<username>` and `Loaded=true`.
+- `ty.PurchasedObjects` holds bought models (StartTycoon, planks, Pump1, Pump2, ...).
+- `ty.UnpurchasedButtons` holds the buttons that can be bought now (dependencies are already met).
+  When a button is bought the server destroys its model (removes it from `UnpurchasedButtons`).
+- ButtonType values seen: Cash (cash price), Rebirth (yellow pad; `Price` attr is 0 and the
+  Price label text is the Rebirths needed, e.g. "1 Rebirth", "3 Rebirths"; touch = free unlock),
+  Operation (Price 150000, label [OPERATION]; needs an operation, skipped), Gamepass, Group,
+  Reward. The script buys Cash buttons AND unlocks Rebirth buttons when Rebirths >= need
+  (parsed from the Price TextLabel). Each unlock adds new dependent buttons to
+  UnpurchasedButtons (e.g. Medbay Start -> Medbay Beds/Stretchers/Decor/Medkit Giver;
+  PartsFactoryFloor1 -> Factory Garage Doors/Land Start/Walls; those pads are far across the map
+  but pathfinding reaches them on foot).
+- Button attributes: `Price`, `ButtonType` (Cash / Gamepass / Medal / ...), `MoneyGiver`,
+  `CountsTowardCompletion`, `Dependencies`, `Gamepass`, sometimes `TimeGateExpiresAt`.
+  Each button model has a `Part` pad and an invisible `Gradient` part (CanTouch, TouchTransmitter).
+
+## Income
+- `CashToCollect` (player attribute) is the pending income pool.
+- Touching `ty.Essentials.CashGiverMain1.CashCollector.Collector` moves CashToCollect into
+  `leaderstats.Cash` and resets the attribute to 0. Teleporting the HRP onto the Collector part works.
+- Manual pump: `ReplicatedStorage.Packages.Knit.Services.BaseService.RF.ManualPumpStroke:InvokeServer(pumpModel, true)`
+  adds `Paid` to CashToCollect. Server rate-limits rapid calls; about 0.5 s between strokes works.
+- `BaseIncome` (player attribute) is the passive income rate from bought MoneyGiver objects.
+
+## Buying
+- There is no buy remote. Walking the character onto the button's `Gradient` part triggers the
+  server's Touched handler and the purchase completes in about 1-3 s.
+- Teleporting directly onto the pad does not fire Touched reliably. Teleport 3.2 studs to the side
+  and `Humanoid:MoveTo` onto the pad. Legs touching the Gradient part is what fires it.
+- `RF.BuyButtonUpgrade("PumpMultiplier")` returns true and deducts Cash (100, 500, 2000, ... up to 10 levels).
+- Other remotes: `RF.RequestBaseButtonList`, `RF.RequestClaimBase`, `RF.RequestAutoClaimBase`,
+  `RF.RequestPinResource`, `RF.RequestRebirth`, `RF.RP.CompletionPercentage`.
+- Gamepass buttons (e.g. "Speedy Oil Extractor", gamepass 16699457) cannot be bought with Cash.
+  Rebirth is automated by the panel's Auto Rebirth switch (see below).
+
+## Rebirth
+- `BaseService.RF.RequestRebirth:InvokeServer()` takes no arguments. It needs the player inside
+  their base and `leaderstats.Cash >= Rebirths.GetCost(Rebirths + 1)`
+  (`require(ReplicatedStorage.Shared.Data.Rebirths).GetCost(n)`: 1 -> 0, 2 -> 500000,
+  3 -> 600000, then +100000 per step). Returns two truthy values on success
+  (client: `local ok, data, err = BaseService:RequestRebirth():await()`), or an error string:
+  `"NotInBase"` ("You can only rebirth at your base!") or `"NotEnoughCash"`.
+- Server does not require 100% base completion; the Auto Rebirth switch waits for that itself
+  (no reachable Cash button and no Rebirth button with its need met).
+- `BaseService.RP.CompletionPercentage` is a comm RemoteProperty (RemoteEvent), not readable on
+  demand. `BaseController.OwnedPurchases` is the purchased-buttons map;
+  `RF.RequestBaseButtonList` returns all 336 button names of the base.
+- Rebirth buttons needing more Rebirths (e.g. "3 Rebirths") only become touchable when
+  `leaderstats.Rebirths` reaches that count.
+
+## Script
+- `tycoon_autocomplete.lua`: on-screen panel with an Auto Complete on/off switch, a
+  Teleport / Walk buy-mode selector and live status (Cash, Pending, Buttons, Doing).
+  - Pump mode: strokes via `ManualPumpStroke`, collects at the base `Collector`.
+  - Picks the best affordable Cash button (MoneyGiver first, then CountsTowardCompletion,
+    then lowest price) and buys `PumpMultiplier` upgrades when no button is buyable.
+  - Teleport mode: teleports beside the pad and slides onto the `Gradient` part.
+  - Walk mode: `PathfindingService` (AgentRadius 2, AgentHeight 5, AgentCanJump, WaypointSpacing 3)
+    with `MoveTo` waypoints and Path.Blocked detection. It jumps on jump waypoints, and when stuck
+    for 0.9 s it jumps, then sidesteps, then asks for a fresh path. It walks to the money collector
+    too, and never teleports in Walk mode.
+    Climbing is disabled while walking (ladders trap `MoveTo`). Buttons with no path are skipped
+    for 60 s and stuck ones for 30 s, so it moves on to the next affordable button.
+  - The collector is only visited when the cash on hand cannot buy the next button. If a button
+    is affordable, it walks or teleports straight to it. Pumping happens only when no button is
+    affordable yet.
+  - Finds the base by the `Owner` attribute each loop, so it follows team changes.
+  - Walk Speed row: `-` and `+` buttons (steps of 4) and a number box set `Humanoid.WalkSpeed`
+    (1 to 1000). The speed is re-applied every tick, so it survives respawns.
+  - Buy mode and walk speed are saved in `getgenv().TycoonAutoSaved`, so a script reload or
+    auto re-run keeps the chosen mode and speed.
+  - The button chooser (`pickButton`) uses tiers: 0 = Cash buttons with attribute MoneyGiver
+    (income first), 1 = free Rebirth unlocks, 2 = other Cash buttons (guns, decor, ...).
+    Inside a tier the NEAREST button to the character wins (distance to its Gradient part),
+    then lowest price. Without a character position: tier -> CountsTowardCompletion -> price.
+  - Walk mode stairs: Roblox pathfinding has no route on upper floors of this base (ComputeAsync
+    returns NoPath to pads above ground). The physical stairs do exist. climbStairsOnce() finds
+    models named *Stairs* in PurchasedObjects, groups their small flat landing parts by height,
+    walks (pathfinding) to the landing on the current floor, then steers the humanoid up each
+    flight (MoveTo on the next landing spot). A level can have two landings (two flights); try
+    the reachable / farthest spot first. Verified: ground -> y164 -> y183 -> y207 (roof), and the
+    collector descent reuses the same routine with down=true. Note: grab the HRP Y at the start
+    (number), not hrp0.Position.Y later (same instance = current position = always equal).
+    Walking path from an upper floor can also be a bogus jump-down route, so walkTo takes the
+    stairs down first whenever dest is 8+ studs below the character.
+  - Walk mode collector: the Collector is a ~6.4 stud block and the character can stand inside
+    it; walking inside it fires no Touch. So walk mode steps OUT past the edge (~5.5 studs from
+    center), then walks back into it. Tested: cash jumped +217k and ctc reset.
+  - Teleport mode collects by lifting 6 studs above the Collector and landing on it again:
+    standing still on the Collector does not fire a new Touched event after a Rebirth.
+  - Stand mode (third Buy Method button): saves the current CFrame as anchor and never walks.
+    Buying and collecting still need a real touch (Madium's `firetouchinterest` is client-only and
+    the server ignores it), so it drops onto the pad, then snaps back to the anchor at once.
+    It buys every affordable button in one batch, buys all affordable PumpMultiplier levels,
+    and strokes every owned pump (Pump1..N) in a quick loop. PO went 85 -> 105 in about 24 s.
+  - Minimize button collapses the panel to a small pill; drag the header to move it.
+  - Auto Rebirth switch (saved as `TycoonAutoSaved.autoRebirth`, `TycoonAutoUI.setAutoRebirth`):
+    the base counts as complete when no reachable Cash button and no Rebirth button with its
+    requirement met is left. A walk button that fails 3 times is marked unreachable for that base
+    (reachFails / unreachable) so it does not block completion. After 15 s idle on a complete
+    base: if Cash < next Rebirth cost it keeps pumping/collecting and shows
+    "Earning for Rebirth: $x / $y"; otherwise it calls RequestRebirth. On "NotInBase" it goes back
+    to a base Collector first. On success it waits for the Rebirth to apply and the new base
+    buttons to appear, clears skips and keeps running for the next Rebirth. With the switch off,
+    a complete base stops the script ("Done: base complete").
+- Checked in game with Madium (client 24496): both buy modes bought buttons.
