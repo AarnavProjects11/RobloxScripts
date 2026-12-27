@@ -1,0 +1,112 @@
+# War Tycoon (placeId 4639625707) - reversed notes
+
+Saved so a later session can continue without re-reversing.
+
+## Base layout
+- `Workspace.Tycoon.Tycoons.<team>` is the player's base (team "Golf" for 000PYouTuber_ALT2 / Bacon_YT2737).
+  It has attributes `Owner=<username>` and `Loaded=true`.
+- `ty.PurchasedObjects` holds bought models (StartTycoon, planks, Pump1, Pump2, ...).
+- `ty.UnpurchasedButtons` holds the buttons that can be bought now (dependencies are already met).
+  When a button is bought the server destroys its model (removes it from `UnpurchasedButtons`).
+- ButtonType values seen: Cash (cash price), Rebirth (yellow pad; `Price` attr is 0 and the
+  Price label text is the Rebirths needed, e.g. "1 Rebirth", "3 Rebirths"; touch = free unlock),
+  Operation (Price 150000, label [OPERATION]; needs an operation, skipped), Gamepass, Group,
+  Reward. The script buys Cash buttons AND unlocks Rebirth buttons when Rebirths >= need
+  (parsed from the Price TextLabel). Each unlock adds new dependent buttons to
+  UnpurchasedButtons (e.g. Medbay Start -> Medbay Beds/Stretchers/Decor/Medkit Giver;
+  PartsFactoryFloor1 -> Factory Garage Doors/Land Start/Walls; those pads are far across the map
+  but pathfinding reaches them on foot).
+- Button attributes: `Price`, `ButtonType` (Cash / Gamepass / Medal / ...), `MoneyGiver`,
+  `CountsTowardCompletion`, `Dependencies`, `Gamepass`, sometimes `TimeGateExpiresAt`.
+  Each button model has a `Part` pad and an invisible `Gradient` part (CanTouch, TouchTransmitter).
+
+## Income
+- `CashToCollect` (player attribute) is the pending income pool.
+- Touching `ty.Essentials.CashGiverMain1.CashCollector.Collector` moves CashToCollect into
+  `leaderstats.Cash` and resets the attribute to 0. Teleporting the HRP onto the Collector part works.
+- Manual pump: `ReplicatedStorage.Packages.Knit.Services.BaseService.RF.ManualPumpStroke:InvokeServer(pumpModel, true)`
+  adds `Paid` to CashToCollect. Server rate-limits rapid calls; about 0.5 s between strokes works.
+- `BaseIncome` (player attribute) is the passive income rate from bought MoneyGiver objects.
+
+## Buying
+- There is no buy remote. Walking the character onto the button's `Gradient` part triggers the
+  server's Touched handler and the purchase completes in about 1-3 s.
+- Teleporting directly onto the pad does not fire Touched reliably. Teleport 3.2 studs to the side
+  and `Humanoid:MoveTo` onto the pad. Legs touching the Gradient part is what fires it.
+- `RF.BuyButtonUpgrade("PumpMultiplier")` returns true and deducts Cash (100, 500, 2000, ... up to 10 levels).
+- Other remotes: `RF.RequestBaseButtonList`, `RF.RequestClaimBase`, `RF.RequestAutoClaimBase`,
+  `RF.RequestPinResource`, `RF.RequestRebirth`, `RF.RP.CompletionPercentage`.
+- Gamepass buttons (e.g. "Speedy Oil Extractor", gamepass 16699457) cannot be bought with Cash.
+  Rebirth is automated by the panel's Auto Rebirth switch (see below).
+
+## Rebirth
+- `BaseService.RF.RequestRebirth:InvokeServer()` takes no arguments. It needs the player inside
+  their base and `leaderstats.Cash >= Rebirths.GetCost(Rebirths + 1)`
+  (`require(ReplicatedStorage.Shared.Data.Rebirths).GetCost(n)`: 1 -> 0, 2 -> 500000,
+  3 -> 600000, then +100000 per step). Returns two truthy values on success
+  (client: `local ok, data, err = BaseService:RequestRebirth():await()`), or an error string:
+  `"NotInBase"` ("You can only rebirth at your base!") or `"NotEnoughCash"`.
+- Server does not require 100% base completion; the Auto Rebirth switch waits for that itself
+  (no reachable Cash button and no Rebirth button with its need met).
+- `BaseService.RP.CompletionPercentage` is a comm RemoteProperty (RemoteEvent), not readable on
+  demand. `BaseController.OwnedPurchases` is the purchased-buttons map;
+  `RF.RequestBaseButtonList` returns all 336 button names of the base.
+- Rebirth buttons needing more Rebirths (e.g. "3 Rebirths") only become touchable when
+  `leaderstats.Rebirths` reaches that count.
+
+## Script
+- `tycoon_autocomplete.lua`: on-screen panel with an Auto Complete on/off switch, a
+  Teleport / Walk buy-mode selector and live status (Cash, Pending, Buttons, Doing).
+  - Pump mode: strokes via `ManualPumpStroke`, collects at the base `Collector`.
+  - Picks the best affordable Cash button (MoneyGiver first, then CountsTowardCompletion,
+    then lowest price) and buys `PumpMultiplier` upgrades when no button is buyable.
+  - Teleport mode: teleports beside the pad and slides onto the `Gradient` part.
+  - Walk mode: `PathfindingService` (AgentRadius 2, AgentHeight 5, AgentCanJump, WaypointSpacing 3)
+    with `MoveTo` waypoints and Path.Blocked detection. It jumps on jump waypoints, and when stuck
+    for 0.9 s it jumps, then sidesteps, then asks for a fresh path. It walks to the money collector
+    too, and never teleports in Walk mode.
+    Climbing is disabled while walking (ladders trap `MoveTo`). Buttons with no path are skipped
+    for 60 s and stuck ones for 30 s, so it moves on to the next affordable button.
+  - The collector is only visited when the cash on hand cannot buy the next button. If a button
+    is affordable, it walks or teleports straight to it. Pumping happens only when no button is
+    affordable yet.
+  - Finds the base by the `Owner` attribute each loop, so it follows team changes.
+  - Walk Speed row: `-` and `+` buttons (steps of 4) and a number box set `Humanoid.WalkSpeed`
+    (1 to 1000). The speed is re-applied every tick, so it survives respawns.
+  - Buy mode and walk speed are saved in `getgenv().TycoonAutoSaved`, so a script reload or
+    auto re-run keeps the chosen mode and speed.
+  - The button chooser (`pickButton`) uses tiers: 0 = Cash buttons with attribute MoneyGiver
+    (income first), 1 = free Rebirth unlocks, 2 = other Cash buttons (guns, decor, ...).
+    Inside a tier the NEAREST button to the character wins (distance to its Gradient part),
+    then lowest price. Without a character position: tier -> CountsTowardCompletion -> price.
+  - Walk mode stairs: Roblox pathfinding has no route on upper floors of this base (ComputeAsync
+    returns NoPath to pads above ground). The physical stairs do exist. climbStairsOnce() finds
+    models named *Stairs* in PurchasedObjects, groups their small flat landing parts by height,
+    walks (pathfinding) to the landing on the current floor, then steers the humanoid up each
+    flight (MoveTo on the next landing spot). A level can have two landings (two flights); try
+    the reachable / farthest spot first. Verified: ground -> y164 -> y183 -> y207 (roof), and the
+    collector descent reuses the same routine with down=true. Note: grab the HRP Y at the start
+    (number), not hrp0.Position.Y later (same instance = current position = always equal).
+    Walking path from an upper floor can also be a bogus jump-down route, so walkTo takes the
+    stairs down first whenever dest is 8+ studs below the character.
+  - Walk mode collector: the Collector is a ~6.4 stud block and the character can stand inside
+    it; walking inside it fires no Touch. So walk mode steps OUT past the edge (~5.5 studs from
+    center), then walks back into it. Tested: cash jumped +217k and ctc reset.
+  - Teleport mode collects by lifting 6 studs above the Collector and landing on it again:
+    standing still on the Collector does not fire a new Touched event after a Rebirth.
+  - Stand mode (third Buy Method button): saves the current CFrame as anchor and never walks.
+    Buying and collecting still need a real touch (Madium's `firetouchinterest` is client-only and
+    the server ignores it), so it drops onto the pad, then snaps back to the anchor at once.
+    It buys every affordable button in one batch, buys all affordable PumpMultiplier levels,
+    and strokes every owned pump (Pump1..N) in a quick loop. PO went 85 -> 105 in about 24 s.
+  - Minimize button collapses the panel to a small pill; drag the header to move it.
+  - Auto Rebirth switch (saved as `TycoonAutoSaved.autoRebirth`, `TycoonAutoUI.setAutoRebirth`):
+    the base counts as complete when no reachable Cash button and no Rebirth button with its
+    requirement met is left. A walk button that fails 3 times is marked unreachable for that base
+    (reachFails / unreachable) so it does not block completion. After 15 s idle on a complete
+    base: if Cash < next Rebirth cost it keeps pumping/collecting and shows
+    "Earning for Rebirth: $x / $y"; otherwise it calls RequestRebirth. On "NotInBase" it goes back
+    to a base Collector first. On success it waits for the Rebirth to apply and the new base
+    buttons to appear, clears skips and keeps running for the next Rebirth. With the switch off,
+    a complete base stops the script ("Done: base complete").
+- Checked in game with Madium (client 24496): both buy modes bought buttons.
