@@ -24,8 +24,17 @@ Saved so a later session can continue without re-reversing.
 - `CashToCollect` (player attribute) is the pending income pool.
 - Touching `ty.Essentials.CashGiverMain1.CashCollector.Collector` moves CashToCollect into
   `leaderstats.Cash` and resets the attribute to 0. Teleporting the HRP onto the Collector part works.
-- Manual pump: `ReplicatedStorage.Packages.Knit.Services.BaseService.RF.ManualPumpStroke:InvokeServer(pumpModel, true)`
-  adds `Paid` to CashToCollect. Server rate-limits rapid calls; about 0.5 s between strokes works.
+- Manual pump: a pump pays only when the player is its Operator. Stand next to the pump and
+  fire its `ManualPump` ProximityPrompt (found under `PumpN.Manual1/Cube/PumpGrip`, the prompt
+  sits on an Attachment, so use `Attachment.WorldPosition` for the spot; MaxActivationDistance 10,
+  no line of sight needed). The server then sets `PumpN` attributes `Operator = userId` and
+  `Pumping = true`. Then
+  `ReplicatedStorage.Packages.Knit.Services.BaseService.RF.ManualPumpStroke:InvokeServer(pumpModel, true)`
+  returns a table `{Heat, Dry, Paid, Perfect, Gusher}` and adds `Paid` to CashToCollect
+  (3 per stroke with the default pump config). Without the prompt/Operator step the remote
+  returns nil and pays nothing. Leave with `BaseService.RE.ManualPumpLeave:FireServer(pumpModel)`
+  (clears Operator and removes the AlignPosition/AlignOrientation that pin the character).
+  About 0.5 s between strokes works. `Dry = true` means the pressure tank is empty.
 - `BaseIncome` (player attribute) is the passive income rate from bought MoneyGiver objects.
 
 ## Buying
