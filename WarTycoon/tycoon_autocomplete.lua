@@ -283,26 +283,122 @@ local function collectCash(ty)
 	return getCash() - before
 end
 
--- Fire manual pump strokes directly through BaseService.RF.ManualPumpStroke.
-local function doStrokes(ty, svc, count)
+-- Manual pump: a pump pays only while the player is its Operator. Walk (or teleport) up to the
+-- pump, fire its "ManualPump" ProximityPrompt (the server then sets the pump's Operator
+-- attribute to us), stroke through BaseService.RF.ManualPumpStroke and leave with
+-- BaseService.RE.ManualPumpLeave. Without the prompt step every stroke returns nil.
+local dryUntil = {}
+
+local function findPumps(ty)
+	local list = {}
 	local po = ty:FindFirstChild("PurchasedObjects")
 	if not po then
-		return 0
+		return list
 	end
-	local pump = po:FindFirstChild("Pump1")
-	if not pump then
-		for _, c in ipairs(po:GetChildren()) do
-			if string.match(c.Name, "^Pump%d+$") then
-				pump = c
-				break
+	for _, c in ipairs(po:GetChildren()) do
+		if string.match(c.Name, "^Pump%d+$") then
+			table.insert(list, c)
+		end
+	end
+	return list
+end
+
+-- Best owned pump that is not drying out: the highest BaseCash wins.
+local function pickPump(ty)
+	local now = os.clock()
+	local best, bestPay = nil, -1
+	for _, p in ipairs(findPumps(ty)) do
+		if not (dryUntil[p] and now < dryUntil[p]) then
+			local pay = tonumber(p:GetAttribute("BaseCash")) or 0
+			if pay > bestPay then
+				best, bestPay = p, pay
 			end
 		end
 	end
-	if not pump then
+	return best
+end
+
+local function pumpPrompt(pump)
+	for _, d in ipairs(pump:GetDescendants()) do
+		if d:IsA("ProximityPrompt") and d.Name == "ManualPump" then
+			return d
+		end
+	end
+	return nil
+end
+
+-- World position of the pump handle (the prompt sits on an attachment inside the handle).
+local function pumpSpot(prompt)
+	local parent = prompt.Parent
+	if parent and parent:IsA("Attachment") then
+		return parent.WorldPosition
+	end
+	if parent and parent:IsA("BasePart") then
+		return parent.Position
+	end
+	return nil
+end
+
+local function leavePump(svc, pump)
+	local leave = getRemote(svc, "RE", "ManualPumpLeave")
+	if leave then
+		pcall(function()
+			leave:FireServer(pump)
+		end)
+	end
+end
+
+-- Get next to the pump and fire its prompt so the server makes us the Operator.
+local function enterPump(pump)
+	if pump:GetAttribute("Operator") == lp.UserId then
+		return true
+	end
+	local prompt = pumpPrompt(pump)
+	local spot = prompt and pumpSpot(prompt)
+	if not prompt or not spot or type(fireproximityprompt) ~= "function" then
+		return false
+	end
+	local function closeEnough()
+		local _, hrp = getChar()
+		return hrp ~= nil and (hrp.Position - spot).Magnitude <= 8
+	end
+	if State.buyMode == "walk" then
+		if not closeEnough() then
+			State.action = "Walking to pump"
+			walkTo(Vector3.new(spot.X, spot.Y - 0.7, spot.Z), closeEnough)
+		end
+	else
+		local _, hrp = getChar()
+		if not hrp then
+			return false
+		end
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.CFrame = CFrame.new(spot + Vector3.new(0, 3, 0))
+		task.wait(0.3)
+	end
+	if not closeEnough() then
+		return false
+	end
+	pcall(function()
+		fireproximityprompt(prompt)
+	end)
+	local t0 = os.clock()
+	while os.clock() - t0 < 1.5 and State.running do
+		if pump:GetAttribute("Operator") == lp.UserId then
+			return true
+		end
+		task.wait(0.1)
+	end
+	return pump:GetAttribute("Operator") == lp.UserId
+end
+
+-- Operate one pump for a number of strokes, then leave it. Returns the CashToCollect gained.
+local function pumpStrokes(ty, svc, pump, count)
+	local stroke = getRemote(svc, "RF", "ManualPumpStroke")
+	if not stroke or not pump then
 		return 0
 	end
-	local stroke = getRemote(svc, "RF", "ManualPumpStroke")
-	if not stroke then
+	if not enterPump(pump) then
 		return 0
 	end
 	local c0 = getCtc()
@@ -310,12 +406,25 @@ local function doStrokes(ty, svc, count)
 		if not State.running then
 			break
 		end
-		pcall(function()
-			stroke:InvokeServer(pump, true)
+		if pump:GetAttribute("Operator") ~= lp.UserId and not enterPump(pump) then
+			break
+		end
+		local ok, res = pcall(function()
+			return stroke:InvokeServer(pump, true)
 		end)
+		if ok and type(res) == "table" and res.Dry then
+			-- The pump pressure tank is empty: let it refill before using it again.
+			dryUntil[pump] = os.clock() + 25
+			break
+		end
 		task.wait(CONFIG.pumpInterval)
 	end
+	leavePump(svc, pump)
 	return getCtc() - c0
+end
+
+local function doStrokes(ty, svc, count)
+	return pumpStrokes(ty, svc, pickPump(ty), count)
 end
 
 -- Rank of a button: money givers first (more income), then free Rebirth unlocks, then the
@@ -974,24 +1083,13 @@ local function returnToAnchor()
 	end
 end
 
--- Stroke every owned manual pump once, quickly, without moving.
+-- Stand mode: operate the best owned pump for some strokes, then leave it.
 local function standStrokes(ty, svc)
-	local po = ty:FindFirstChild("PurchasedObjects")
-	local stroke = getRemote(svc, "RF", "ManualPumpStroke")
-	if not po or not stroke then
-		return
+	local pump = pickPump(ty)
+	if not pump then
+		return 0
 	end
-	for _, c in ipairs(po:GetChildren()) do
-		if not State.running then
-			break
-		end
-		if string.match(c.Name, "^Pump%d+$") then
-			pcall(function()
-				stroke:InvokeServer(c, true)
-			end)
-			task.wait(0.08)
-		end
-	end
+	return pumpStrokes(ty, svc, pump, CONFIG.strokesPerCycle)
 end
 
 ---------------------------------------------------------------------------
