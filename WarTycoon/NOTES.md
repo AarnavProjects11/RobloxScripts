@@ -135,3 +135,22 @@ Saved so a later session can continue without re-reversing.
     unreachable) that filled up while the character was dead.
 - Checked in game with Real MCP (client 24156, 2026-12-28): Auto Respawn respawned the
   character ~0.4 s after death in walk, teleport and stand mode; the mode kept running.
+- Auto repair: ElectricalBoxes of the base (Power Generator, pumps, doors) break in attacks.
+  The tagged ElectricalBox model (`CollectionService` tag "ElectricalBox") gets attribute
+  `Broken = true`; it has `RepairCost` (Power Generator 2500, Pump 5000), `MaxHealth`,
+  `CooldownTime`. When the Power Generator's box is broken the base loses power (model attr
+  `BrokenMessage` = "Your base has lost power until the Power Generator's Electrical Box is
+  repaired!"; ty attr `Powered=false`).
+  Repair paths in the game code: the repair ProximityPrompt of the box (a "RepairPrompt"
+  child: ObjectValue to a prompt or the prompt itself, else the first ProximityPrompt inside
+  the box) and `ReplicatedStorage.Remotes.RepairObject:FireServer(prompt)` (the Repair
+  screen's Confirm button sends one prompt; Repair All sends a table of prompts). The
+  prompt's `Enabled` is the game's CanRepair flag; Cash must be >= RepairCost.
+  The script checks broken boxes at the top of every cycle (walk, teleport and stand): it
+  moves next to the box (walk or teleport), fires the prompt, then `RepairObject` if the box
+  is still broken; a failed try cools down 10 s. Priority: Power Generator, then
+  Pumps / CashGivers / MoneyGivers, then the other boxes; nearest first in a group. A broken
+  box left in the base also blocks the "Done: base complete" stop.
+  Tested only with a locally faked `Broken=true` + a real prompt (no real broken box was
+  available in game): the script teleported to the box, showed "Repairing Power Generator",
+  fired the prompt and the remote, then cooled down without errors.
