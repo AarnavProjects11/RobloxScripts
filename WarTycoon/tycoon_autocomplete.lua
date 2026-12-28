@@ -29,6 +29,7 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local PathfindingService = game:GetService("PathfindingService")
+local CollectionService = game:GetService("CollectionService")
 
 local lp = Players.LocalPlayer
 
@@ -429,6 +430,160 @@ end
 
 local function doStrokes(ty, svc, count)
 	return pumpStrokes(ty, svc, pickPump(ty), count)
+end
+
+---------------------------------------------------------------------------
+-- Auto Repair: broken ElectricalBoxes (Power Generator, pumps, ...)
+---------------------------------------------------------------------------
+
+-- Repair tries that did not work: box -> os.clock() time until we try it again.
+local repairCooldown = {}
+
+-- The repair ProximityPrompt of a broken ElectricalBox: a "RepairPrompt" child (a prompt
+-- itself or an ObjectValue pointing at one), or the first ProximityPrompt in the box.
+local function repairPromptOf(box)
+	local ref = box:FindFirstChild("RepairPrompt")
+	if ref then
+		if ref:IsA("ProximityPrompt") then
+			return ref
+		end
+		if ref:IsA("ObjectValue") and ref.Value then
+			return ref.Value
+		end
+	end
+	for _, d in ipairs(box:GetDescendants()) do
+		if d:IsA("ProximityPrompt") then
+			return d
+		end
+	end
+	return nil
+end
+
+-- Broken ElectricalBoxes in our base, most important first: the Power Generator (without it
+-- the whole base has no power), then pumps and money givers, then the rest (doors, ...).
+-- Inside a group the nearest one wins.
+local function brokenBoxes(ty)
+	local list = {}
+	local _, hrp = getChar()
+	local pos = hrp and hrp.Position
+	for _, d in ipairs(CollectionService:GetTagged("ElectricalBox")) do
+		if d:IsDescendantOf(ty) and d:GetAttribute("Broken") == true then
+			local owner = d.Parent
+			local oname = owner and owner.Name or ""
+			local tier = 2
+			if oname == "Power Generator" then
+				tier = 0
+			elseif string.match(oname, "^Pump%d+$") or string.find(oname, "CashGiver") or string.find(oname, "MoneyGiver") then
+				tier = 1
+			end
+			local boxPos = d:GetPivot().Position
+			local dist = pos and (boxPos - pos).Magnitude or 0
+			list[#list + 1] = {
+				box = d,
+				name = oname ~= "" and oname or "ElectricalBox",
+				cost = tonumber(d:GetAttribute("RepairCost")) or 0,
+				rank = tier * 1e9 + dist,
+				pos = boxPos,
+			}
+		end
+	end
+	table.sort(list, function(a, b)
+		return a.rank < b.rank
+	end)
+	return list
+end
+
+-- Any broken ElectricalBox left in our base?
+local function hasBrokenBox(ty)
+	for _, d in ipairs(CollectionService:GetTagged("ElectricalBox")) do
+		if d:IsDescendantOf(ty) and d:GetAttribute("Broken") == true then
+			return true
+		end
+	end
+	return false
+end
+
+-- Go to a broken box and repair it (costs RepairCost Cash). Same as the game's repair
+-- button: the box prompt must be enabled and Cash must cover the cost.
+local function repairBox(ty, item)
+	local box = item.box
+	local prompt = repairPromptOf(box)
+	if not prompt or not prompt.Enabled or getCash() < item.cost then
+		return false
+	end
+	local spot = item.pos
+	local function near()
+		local _, hrp = getChar()
+		return hrp ~= nil and (hrp.Position - spot).Magnitude <= 8
+	end
+	State.action = "Repairing " .. item.name
+	if State.buyMode == "walk" then
+		if not near() then
+			walkTo(Vector3.new(spot.X, spot.Y - 0.7, spot.Z), near)
+		end
+	else
+		local _, hrp = getChar()
+		if hrp and not near() then
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.CFrame = CFrame.new(spot + Vector3.new(0, 3, 0))
+			task.wait(0.25)
+		end
+	end
+	if not near() then
+		return false
+	end
+	prompt = repairPromptOf(box)
+	if not prompt or not prompt.Enabled then
+		return false
+	end
+	-- Like pressing E on the box, then (if that did nothing) the repair remote the
+	-- game's Repair screen button uses.
+	if type(fireproximityprompt) == "function" then
+		pcall(function()
+			fireproximityprompt(prompt)
+		end)
+	end
+	local t0 = os.clock()
+	while os.clock() - t0 < 1.2 and box.Parent ~= nil and box:GetAttribute("Broken") == true do
+		task.wait(0.1)
+	end
+	if box:GetAttribute("Broken") == true then
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+		local ev = remotes and remotes:FindFirstChild("RepairObject")
+		if ev and ev:IsA("RemoteEvent") then
+			pcall(function()
+				ev:FireServer(prompt)
+			end)
+		end
+		t0 = os.clock()
+		while os.clock() - t0 < 2 and box.Parent ~= nil and box:GetAttribute("Broken") == true do
+			task.wait(0.1)
+		end
+	end
+	return box.Parent ~= nil and box:GetAttribute("Broken") ~= true
+end
+
+-- Repair the first broken box we can afford right now. Returns true when it did work.
+local function autoRepair(ty, svc)
+	local now = os.clock()
+	for _, item in ipairs(brokenBoxes(ty)) do
+		local box = item.box
+		local waitUntil = repairCooldown[box]
+		if not (waitUntil and now < waitUntil) and getCash() >= item.cost then
+			local prompt = repairPromptOf(box)
+			if prompt and prompt.Enabled then
+				if repairBox(ty, item) then
+					repairCooldown[box] = nil
+					State.lastBuyAt = os.clock()
+					print("[TycoonAuto] repaired " .. item.name)
+					return true
+				end
+				repairCooldown[box] = os.clock() + 10
+				return false
+			end
+		end
+	end
+	return false
 end
 
 -- Rank of a button: money givers first (more income), then free Rebirth unlocks, then the
@@ -1855,6 +2010,9 @@ local function standCycle()
 		return
 	end
 	local svc = getBaseService()
+	if State.running and autoRepair(ty, svc) then
+		return
+	end
 	local cash = getCash()
 	local btn = pickButton(ty, cash)
 
@@ -1904,8 +2062,9 @@ local function standCycle()
 		returnToAnchor()
 	end
 
-	-- Complete: no Cash button and no unlockable Rebirth button left for a while.
-	if State.running and not hasActionable(ty) and os.clock() - (State.lastBuyAt or os.clock()) >= CONFIG.doneAfterIdle then
+	-- Complete: no Cash button, no unlockable Rebirth button and no broken generator left
+	-- for a while.
+	if State.running and not hasActionable(ty) and not hasBrokenBox(ty) and os.clock() - (State.lastBuyAt or os.clock()) >= CONFIG.doneAfterIdle then
 		if handleComplete(ty) == "off" then
 			State.action = "Done: base complete"
 			setRunning(false)
@@ -1925,6 +2084,9 @@ local function cycle()
 		return
 	end
 	local svc = getBaseService()
+	if State.running and autoRepair(ty, svc) then
+		return
+	end
 
 	local cash = getCash()
 	local btn = pickButton(ty, cash)
@@ -2024,8 +2186,9 @@ local function cycle()
 	end
 
 	-- Stop when only non-Cash buttons remain for a while.
-	-- Complete: no Cash button and no unlockable Rebirth button left for a while.
-	if State.running and not hasActionable(ty) and os.clock() - (State.lastBuyAt or os.clock()) >= CONFIG.doneAfterIdle then
+	-- Complete: no Cash button, no unlockable Rebirth button and no broken generator left
+	-- for a while.
+	if State.running and not hasActionable(ty) and not hasBrokenBox(ty) and os.clock() - (State.lastBuyAt or os.clock()) >= CONFIG.doneAfterIdle then
 		if handleComplete(ty) == "off" then
 			State.action = "Done: base complete"
 			setRunning(false)
