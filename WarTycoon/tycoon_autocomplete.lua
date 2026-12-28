@@ -89,6 +89,7 @@ local State = {
 	walkSpeed = tonumber(saved.walkSpeed) or 16, -- character WalkSpeed set from the panel
 	anchor = nil,       -- CFrame the Stand mode returns to
 	autoRebirth = saved.autoRebirth and true or false, -- rebirth automatically when the base is complete
+	autoRespawn = saved.autoRespawn ~= false, -- respawn right after death (skip the kill cam)
 	rebirthing = false, -- a RequestRebirth call is in progress
 	action = "Idle",
 	destroyed = false,
@@ -1218,7 +1219,7 @@ end
 -- Main window
 local main = Instance.new("Frame")
 main.Name = "Main"
-main.Size = UDim2.fromOffset(320, 440)
+main.Size = UDim2.fromOffset(320, 490)
 main.Position = UDim2.new(1, -344, 0, 72)
 main.BackgroundColor3 = THEME.bg
 main.BorderSizePixel = 0
@@ -1330,14 +1331,49 @@ knob2.BorderSizePixel = 0
 knob2.Parent = switch2
 addCorner(knob2, 11)
 
+-- Row 1c: auto respawn switch
+local respawnRow = Instance.new("Frame")
+respawnRow.Size = UDim2.new(1, 0, 0, 44)
+respawnRow.Position = UDim2.fromOffset(0, 100)
+respawnRow.BackgroundColor3 = THEME.panel
+respawnRow.BorderSizePixel = 0
+respawnRow.Parent = body
+addCorner(respawnRow, 10)
+
+local respawnLabel = makeLabel(respawnRow, "Auto Respawn", 15, THEME.text, true)
+respawnLabel.Position = UDim2.fromOffset(14, -8)
+respawnLabel.Size = UDim2.new(1, -90, 1, 0)
+
+local respawnSub = makeLabel(respawnRow, "Press SKIP right after death", 10, THEME.muted, false)
+respawnSub.Position = UDim2.fromOffset(14, 25)
+respawnSub.Size = UDim2.new(1, -90, 0, 12)
+
+local switch3 = Instance.new("TextButton")
+switch3.Size = UDim2.fromOffset(52, 28)
+switch3.Position = UDim2.new(1, -66, 0.5, -14)
+switch3.BackgroundColor3 = THEME.panel2
+switch3.Text = ""
+switch3.AutoButtonColor = false
+switch3.BorderSizePixel = 0
+switch3.Parent = respawnRow
+addCorner(switch3, 14)
+
+local knob3 = Instance.new("Frame")
+knob3.Size = UDim2.fromOffset(22, 22)
+knob3.Position = UDim2.new(0, 3, 0.5, -11)
+knob3.BackgroundColor3 = THEME.text
+knob3.BorderSizePixel = 0
+knob3.Parent = switch3
+addCorner(knob3, 11)
+
 -- Row 2: buy method
 local modeCaption = makeLabel(body, "Buy Method", 12, THEME.muted, true)
-modeCaption.Position = UDim2.fromOffset(4, 104)
+modeCaption.Position = UDim2.fromOffset(4, 154)
 modeCaption.Size = UDim2.new(1, -8, 0, 16)
 
 local segment = Instance.new("Frame")
 segment.Size = UDim2.new(1, 0, 0, 38)
-segment.Position = UDim2.fromOffset(0, 124)
+segment.Position = UDim2.fromOffset(0, 174)
 segment.BackgroundColor3 = THEME.panel
 segment.BorderSizePixel = 0
 segment.Parent = body
@@ -1365,12 +1401,12 @@ local walkBtn = makeModeButton("Walk", 3)
 
 -- Row 3: walk speed
 local speedCaption = makeLabel(body, "Walk Speed", 12, THEME.muted, true)
-speedCaption.Position = UDim2.fromOffset(4, 170)
+speedCaption.Position = UDim2.fromOffset(4, 220)
 speedCaption.Size = UDim2.new(1, -8, 0, 16)
 
 local speedRow = Instance.new("Frame")
 speedRow.Size = UDim2.new(1, 0, 0, 38)
-speedRow.Position = UDim2.fromOffset(0, 192)
+speedRow.Position = UDim2.fromOffset(0, 242)
 speedRow.BackgroundColor3 = THEME.panel
 speedRow.BorderSizePixel = 0
 speedRow.Parent = body
@@ -1416,13 +1452,13 @@ speedUnit.Size = UDim2.fromOffset(52, 16)
 
 -- Hint line
 local hint = makeLabel(body, "Stand: fast, stays on one spot. Walk: pathfinding with jumps.", 11, THEME.muted, false)
-hint.Position = UDim2.fromOffset(4, 238)
+hint.Position = UDim2.fromOffset(4, 288)
 hint.Size = UDim2.new(1, -8, 0, 14)
 
 -- Status card
 local card = Instance.new("Frame")
 card.Size = UDim2.new(1, 0, 0, 108)
-card.Position = UDim2.fromOffset(0, 256)
+card.Position = UDim2.fromOffset(0, 306)
 card.BackgroundColor3 = THEME.panel
 card.BorderSizePixel = 0
 card.Parent = body
@@ -1498,6 +1534,16 @@ local function setAutoRebirth(on)
 	}):Play()
 end
 
+local function setAutoRespawn(on)
+	on = on and true or false
+	State.autoRespawn = on
+	saved.autoRespawn = on
+	TweenService:Create(knob3, TweenInfo.new(0.15), { Position = UDim2.new(0, on and 27 or 3, 0.5, -11) }):Play()
+	TweenService:Create(switch3, TweenInfo.new(0.15), {
+		BackgroundColor3 = on and THEME.green or THEME.panel2,
+	}):Play()
+end
+
 local function setBuyMode(mode)
 	State.buyMode = mode
 	saved.buyMode = mode
@@ -1544,6 +1590,10 @@ end)
 
 switch2.MouseButton1Click:Connect(function()
 	setAutoRebirth(not State.autoRebirth)
+end)
+
+switch3.MouseButton1Click:Connect(function()
+	setAutoRespawn(not State.autoRespawn)
 end)
 
 standBtn.MouseButton1Click:Connect(function()
@@ -1616,6 +1666,9 @@ refreshModeButtons()
 if State.autoRebirth then
 	setAutoRebirth(true)
 end
+if State.autoRespawn then
+	setAutoRespawn(true)
+end
 
 -- Live status refresh
 local lastRefresh = 0
@@ -1662,6 +1715,7 @@ getgenv().TycoonAutoUI = {
 	setWalkSpeed = setWalkSpeed,
 	setBuyMode = setBuyMode,
 	setAutoRebirth = setAutoRebirth,
+	setAutoRespawn = setAutoRespawn,
 	state = State,
 }
 
@@ -1971,6 +2025,61 @@ local function cycle()
 	end
 end
 
+---------------------------------------------------------------------------
+-- Auto Respawn
+---------------------------------------------------------------------------
+
+-- The death screen's SKIP button fires ReplicatedStorage.Remotes.KillCamSkipEvent and the
+-- server respawns the character at once. A fire in the same instant as the death is ignored,
+-- so wait a moment, then keep firing until the new character is alive.
+-- A new character also clears the walk skip tables: they were filled while the character
+-- was dead, and the chosen buy mode must keep buying right away after the respawn.
+local RESPAWN_FIRE_DELAY = 0.3
+local lastChar = lp.Character
+local deadChar, nextRespawnFire = nil, 0
+
+local function respawnCheck()
+	if lp.Character ~= lastChar then
+		lastChar = lp.Character
+		if lastChar then
+			table.clear(skipUntil)
+			table.clear(collectorSkip)
+			table.clear(reachFails)
+			table.clear(unreachable)
+		end
+	end
+	if not State.autoRespawn then
+		deadChar, nextRespawnFire = nil, 0
+		return
+	end
+	local char = lp.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not char or not hum or hum.Health > 0 then
+		deadChar, nextRespawnFire = nil, 0
+		return
+	end
+	local now = os.clock()
+	if deadChar ~= char then
+		deadChar = char
+		nextRespawnFire = now + RESPAWN_FIRE_DELAY
+		return
+	end
+	if now < nextRespawnFire then
+		return
+	end
+	nextRespawnFire = now + 0.4
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local ev = remotes and remotes:FindFirstChild("KillCamSkipEvent")
+	if ev and ev:IsA("RemoteEvent") then
+		if State.running then
+			State.action = "Respawning..."
+		end
+		pcall(function()
+			ev:FireServer()
+		end)
+	end
+end
+
 local function main()
 	State.lastBuyAt = os.clock()
 	while not State.destroyed do
@@ -1989,4 +2098,13 @@ local function main()
 end
 
 task.spawn(main)
+
+-- Auto Respawn has its own loop, so a long walk or pump does not delay it.
+task.spawn(function()
+	while not State.destroyed do
+		pcall(respawnCheck)
+		task.wait(0.08)
+	end
+end)
+
 print("[TycoonAuto] GUI loaded")
