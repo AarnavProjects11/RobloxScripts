@@ -546,19 +546,27 @@ local function nextRetry(ty, cash)
 	return bestBtn, bestAt
 end
 
--- Count buttons that remain, and how many of them are Cash or Rebirth buttons.
+-- Count buttons that remain, how many of them are Cash or Rebirth buttons, and how many of
+-- those the script can buy or unlock right now (affordable with the current Cash, or a Rebirth
+-- requirement already met; not on skip; pad present; time gate open).
 local function countButtons(ty)
-	local remaining, cashButtons = 0, 0
+	local remaining, cashButtons, ready = 0, 0, 0
 	local ub = ty:FindFirstChild("UnpurchasedButtons")
 	if ub then
+		local now = os.clock()
+		local cash = getCash()
 		for _, b in ipairs(ub:GetChildren()) do
 			remaining = remaining + 1
 			if isOwnedType(b) then
 				cashButtons = cashButtons + 1
+				local skipped = (unreachable[b] ~= nil and now < unreachable[b]) or (skipUntil[b] ~= nil and now < skipUntil[b])
+				if not skipped and b:FindFirstChild("Gradient", true) and isGateOpen(b) and isBuyable(b, cash) then
+					ready = ready + 1
+				end
 			end
 		end
 	end
-	return remaining, cashButtons
+	return remaining, cashButtons, ready
 end
 
 -- True if a button is left that the script can still buy or unlock at the current Rebirths
@@ -1679,9 +1687,9 @@ conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 	end
 	lastRefresh = now
 	local ty = getTycoon()
-	local remaining, cashButtons = 0, 0
+	local remaining, ready = 0, 0
 	if ty then
-		remaining, cashButtons = countButtons(ty)
+		remaining, _, ready = countButtons(ty)
 	end
 	-- Keep the chosen speed applied, including after a respawn.
 	local _, _, hum = getChar()
@@ -1692,7 +1700,7 @@ conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 	end
 	cashVal.Text = "$" .. comma(getCash())
 	pendingVal.Text = "$" .. comma(getCtc())
-	buttonsVal.Text = string.format("%d buyable / %d left", cashButtons, remaining)
+	buttonsVal.Text = string.format("%d buyable now / %d left", ready, remaining)
 	actionVal.Text = State.action
 end)
 
