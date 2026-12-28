@@ -91,6 +91,7 @@ local State = {
 	anchor = nil,       -- CFrame the Stand mode returns to
 	autoRebirth = saved.autoRebirth and true or false, -- rebirth automatically when the base is complete
 	autoRespawn = saved.autoRespawn ~= false, -- respawn right after death (skip the kill cam)
+	autoRepair = saved.autoRepair ~= false, -- repair broken base generators (ElectricalBoxes)
 	rebirthing = false, -- a RequestRebirth call is in progress
 	action = "Idle",
 	destroyed = false,
@@ -565,6 +566,9 @@ end
 
 -- Repair the first broken box we can afford right now. Returns true when it did work.
 local function autoRepair(ty, svc)
+	if not State.autoRepair then
+		return false
+	end
 	local now = os.clock()
 	for _, item in ipairs(brokenBoxes(ty)) do
 		local box = item.box
@@ -1382,7 +1386,7 @@ end
 -- Main window
 local main = Instance.new("Frame")
 main.Name = "Main"
-main.Size = UDim2.fromOffset(320, 490)
+main.Size = UDim2.fromOffset(320, 540)
 main.Position = UDim2.new(1, -344, 0, 72)
 main.BackgroundColor3 = THEME.bg
 main.BorderSizePixel = 0
@@ -1529,14 +1533,49 @@ knob3.BorderSizePixel = 0
 knob3.Parent = switch3
 addCorner(knob3, 11)
 
+-- Row 1d: auto repair switch
+local repairRow = Instance.new("Frame")
+repairRow.Size = UDim2.new(1, 0, 0, 44)
+repairRow.Position = UDim2.fromOffset(0, 150)
+repairRow.BackgroundColor3 = THEME.panel
+repairRow.BorderSizePixel = 0
+repairRow.Parent = body
+addCorner(repairRow, 10)
+
+local repairLabel = makeLabel(repairRow, "Auto Repair", 15, THEME.text, true)
+repairLabel.Position = UDim2.fromOffset(14, -8)
+repairLabel.Size = UDim2.new(1, -90, 1, 0)
+
+local repairSub = makeLabel(repairRow, "Fix broken generators", 10, THEME.muted, false)
+repairSub.Position = UDim2.fromOffset(14, 25)
+repairSub.Size = UDim2.new(1, -90, 0, 12)
+
+local switch4 = Instance.new("TextButton")
+switch4.Size = UDim2.fromOffset(52, 28)
+switch4.Position = UDim2.new(1, -66, 0.5, -14)
+switch4.BackgroundColor3 = THEME.panel2
+switch4.Text = ""
+switch4.AutoButtonColor = false
+switch4.BorderSizePixel = 0
+switch4.Parent = repairRow
+addCorner(switch4, 14)
+
+local knob4 = Instance.new("Frame")
+knob4.Size = UDim2.fromOffset(22, 22)
+knob4.Position = UDim2.new(0, 3, 0.5, -11)
+knob4.BackgroundColor3 = THEME.text
+knob4.BorderSizePixel = 0
+knob4.Parent = switch4
+addCorner(knob4, 11)
+
 -- Row 2: buy method
 local modeCaption = makeLabel(body, "Buy Method", 12, THEME.muted, true)
-modeCaption.Position = UDim2.fromOffset(4, 154)
+modeCaption.Position = UDim2.fromOffset(4, 204)
 modeCaption.Size = UDim2.new(1, -8, 0, 16)
 
 local segment = Instance.new("Frame")
 segment.Size = UDim2.new(1, 0, 0, 38)
-segment.Position = UDim2.fromOffset(0, 174)
+segment.Position = UDim2.fromOffset(0, 224)
 segment.BackgroundColor3 = THEME.panel
 segment.BorderSizePixel = 0
 segment.Parent = body
@@ -1564,12 +1603,12 @@ local walkBtn = makeModeButton("Walk", 3)
 
 -- Row 3: walk speed
 local speedCaption = makeLabel(body, "Walk Speed", 12, THEME.muted, true)
-speedCaption.Position = UDim2.fromOffset(4, 220)
+speedCaption.Position = UDim2.fromOffset(4, 270)
 speedCaption.Size = UDim2.new(1, -8, 0, 16)
 
 local speedRow = Instance.new("Frame")
 speedRow.Size = UDim2.new(1, 0, 0, 38)
-speedRow.Position = UDim2.fromOffset(0, 242)
+speedRow.Position = UDim2.fromOffset(0, 292)
 speedRow.BackgroundColor3 = THEME.panel
 speedRow.BorderSizePixel = 0
 speedRow.Parent = body
@@ -1615,13 +1654,13 @@ speedUnit.Size = UDim2.fromOffset(52, 16)
 
 -- Hint line
 local hint = makeLabel(body, "Stand: fast, stays on one spot. Walk: pathfinding with jumps.", 11, THEME.muted, false)
-hint.Position = UDim2.fromOffset(4, 288)
+hint.Position = UDim2.fromOffset(4, 338)
 hint.Size = UDim2.new(1, -8, 0, 14)
 
 -- Status card
 local card = Instance.new("Frame")
 card.Size = UDim2.new(1, 0, 0, 108)
-card.Position = UDim2.fromOffset(0, 306)
+card.Position = UDim2.fromOffset(0, 356)
 card.BackgroundColor3 = THEME.panel
 card.BorderSizePixel = 0
 card.Parent = body
@@ -1707,6 +1746,16 @@ local function setAutoRespawn(on)
 	}):Play()
 end
 
+local function setAutoRepair(on)
+	on = on and true or false
+	State.autoRepair = on
+	saved.autoRepair = on
+	TweenService:Create(knob4, TweenInfo.new(0.15), { Position = UDim2.new(0, on and 27 or 3, 0.5, -11) }):Play()
+	TweenService:Create(switch4, TweenInfo.new(0.15), {
+		BackgroundColor3 = on and THEME.green or THEME.panel2,
+	}):Play()
+end
+
 local function setBuyMode(mode)
 	State.buyMode = mode
 	saved.buyMode = mode
@@ -1757,6 +1806,10 @@ end)
 
 switch3.MouseButton1Click:Connect(function()
 	setAutoRespawn(not State.autoRespawn)
+end)
+
+switch4.MouseButton1Click:Connect(function()
+	setAutoRepair(not State.autoRepair)
 end)
 
 standBtn.MouseButton1Click:Connect(function()
@@ -1832,6 +1885,9 @@ end
 if State.autoRespawn then
 	setAutoRespawn(true)
 end
+if State.autoRepair then
+	setAutoRepair(true)
+end
 
 -- Live status refresh
 local lastRefresh = 0
@@ -1879,6 +1935,7 @@ getgenv().TycoonAutoUI = {
 	setBuyMode = setBuyMode,
 	setAutoRebirth = setAutoRebirth,
 	setAutoRespawn = setAutoRespawn,
+	setAutoRepair = setAutoRepair,
 	state = State,
 }
 
@@ -2064,7 +2121,7 @@ local function standCycle()
 
 	-- Complete: no Cash button, no unlockable Rebirth button and no broken generator left
 	-- for a while.
-	if State.running and not hasActionable(ty) and not hasBrokenBox(ty) and os.clock() - (State.lastBuyAt or os.clock()) >= CONFIG.doneAfterIdle then
+	if State.running and not hasActionable(ty) and not (State.autoRepair and hasBrokenBox(ty)) and os.clock() - (State.lastBuyAt or os.clock()) >= CONFIG.doneAfterIdle then
 		if handleComplete(ty) == "off" then
 			State.action = "Done: base complete"
 			setRunning(false)
@@ -2188,7 +2245,7 @@ local function cycle()
 	-- Stop when only non-Cash buttons remain for a while.
 	-- Complete: no Cash button, no unlockable Rebirth button and no broken generator left
 	-- for a while.
-	if State.running and not hasActionable(ty) and not hasBrokenBox(ty) and os.clock() - (State.lastBuyAt or os.clock()) >= CONFIG.doneAfterIdle then
+	if State.running and not hasActionable(ty) and not (State.autoRepair and hasBrokenBox(ty)) and os.clock() - (State.lastBuyAt or os.clock()) >= CONFIG.doneAfterIdle then
 		if handleComplete(ty) == "off" then
 			State.action = "Done: base complete"
 			setRunning(false)
