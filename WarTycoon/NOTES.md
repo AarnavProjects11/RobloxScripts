@@ -66,6 +66,9 @@ Saved so a later session can continue without re-reversing.
 ## Script
 - `tycoon_autocomplete.lua`: on-screen panel with an Auto Complete on/off switch, a
   Teleport / Walk buy-mode selector and live status (Cash, Pending, Buttons, Doing).
+  The Buttons row counts what the script can buy or unlock RIGHT NOW (Cash price <= Cash, or
+  Rebirth requirement met; not on skip; pad present; time gate open) and all remaining buttons:
+  "0 buyable now / 40 left" while it is still collecting Cash for the next button.
   - Pump mode: strokes via `ManualPumpStroke`, collects at the base `Collector`.
   - Picks the best affordable Cash button (MoneyGiver first, then CountsTowardCompletion,
     then lowest price) and buys `PumpMultiplier` upgrades when no button is buyable.
