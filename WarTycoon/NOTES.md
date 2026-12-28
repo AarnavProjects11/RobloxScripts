@@ -154,3 +154,6 @@ Saved so a later session can continue without re-reversing.
   Tested only with a locally faked `Broken=true` + a real prompt (no real broken box was
   available in game): the script teleported to the box, showed "Repairing Power Generator",
   fired the prompt and the remote, then cooled down without errors.
+  It has an Auto Repair switch (saved as `TycoonAutoSaved.autoRepair`, default ON,
+  `TycoonAutoUI.setAutoRepair`). With the switch off no repair is tried and a broken box does
+  not block the "Done: base complete" stop.
