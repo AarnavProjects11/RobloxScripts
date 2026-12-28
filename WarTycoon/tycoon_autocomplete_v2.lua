@@ -1,6 +1,6 @@
 --[[
 	War Tycoon - base auto-complete script with GUI (placeId 4639625707) - v2
-	v2: new panel built with the x2zu Stellar UI library. It has two tabs:
+	v2: panel built with WindUI (https://github.com/Footagesus/WindUI). It has two tabs:
 	"Auto Farm" (all controls and status) and "Auto Help" (how to use the panel).
 	The old script (tycoon_autocomplete.lua) stays as it is; this file is the v2 copy.
 	Built from the earlier session's reversed findings:
@@ -24,6 +24,11 @@
   calls BaseService.RF.RequestRebirth:InvokeServer() (needs the player inside the base and Cash
   >= Rebirths.GetCost(Rebirths + 1)). After a successful rebirth the script keeps running and
   buys for the next rebirth.
+* Auto Spawn Boats (Auto Help tab): the base Dock (button "Dock Path") has a BoatSpawner part with
+  a ShipSpawner prompt. The Spawn button of that UI fires MountService RE.SpawnMount(boatName);
+  the boat appears in Workspace["Game Systems"]["Boat Workspace"] (Owner attribute = player).
+  The script teleports to the BoatSpawner part and fires SpawnMount; after a respawn it does it
+  again. Boats: MountSpawnerContent.Ship (13 boats: Barracuda, Jetski, ...).
 ]]
 
 local Players = game:GetService("Players")
@@ -95,10 +100,15 @@ local State = {
 	autoRebirth = saved.autoRebirth and true or false, -- rebirth automatically when the base is complete
 	autoRespawn = saved.autoRespawn ~= false, -- respawn right after death (skip the kill cam)
 	autoRepair = saved.autoRepair ~= false, -- repair broken base generators (ElectricalBoxes)
+	autoBoat = saved.autoBoat == true, -- spawn the chosen boat at the Dock boat spawner (Auto Help tab)
+	boat = (type(saved.boat) == "string" and saved.boat ~= "") and saved.boat or "Jetski", -- boat for Auto Spawn Boats
 	rebirthing = false, -- a RequestRebirth call is in progress
 	action = "Idle",
 	destroyed = false,
 }
+
+-- Auto Spawn Boats: the chosen boat must be spawned now (switch on, boat changed, respawn).
+local boatNeed, boatRetryAt = saved.autoBoat == true, 0
 
 ---------------------------------------------------------------------------
 -- Game helpers
@@ -1328,22 +1338,21 @@ local function tryUpgrade(svc, cash)
 end
 
 ---------------------------------------------------------------------------
--- GUI (x2zu Stellar UI library; tabs: Auto Farm, Auto Help)
+-- GUI (WindUI: https://github.com/Footagesus/WindUI ; tabs: Auto Farm, Auto Help)
 ---------------------------------------------------------------------------
 
--- The library link from x2zu returns 404 now. These copies are the same library:
--- this repo first, then a public mirror.
-local UI_LIBRARY_URLS = {
-	"https://raw.githubusercontent.com/AarnavProjects11/RobloxScripts/refs/heads/main/WarTycoon/ui/Framework.luau",
-	"https://raw.githubusercontent.com/MerrySubs4t/fetching/refs/heads/main/Tools/Framework.luau",
-	"https://raw.githubusercontent.com/x2zu/OPEN-SOURCE-UI-ROBLOX/refs/heads/main/X2ZU%20UI%20ROBLOX%20OPEN%20SOURCE/DummyUi-leak-by-x2zu/fetching-main/Tools/Framework.luau",
+-- WindUI (MIT license). Try the latest release first, then the bundle on main.
+local WINDUI_URLS = {
+	"https://github.com/Footagesus/WindUI/releases/latest/download/main.lua",
+	"https://raw.githubusercontent.com/Footagesus/WindUI/refs/heads/main/dist/main.lua",
 }
+local WINDUI_MIN_BYTES = 500000
 
-local function loadUiLibrary()
-	for _, url in ipairs(UI_LIBRARY_URLS) do
+local function loadWindUI()
+	for _, url in ipairs(WINDUI_URLS) do
 		local ok, res = pcall(function()
 			local body = game:HttpGet(url)
-			if type(body) ~= "string" or #body < 1000 then
+			if type(body) ~= "string" or #body < WINDUI_MIN_BYTES then
 				return nil
 			end
 			local fn = loadstring(body)
@@ -1352,61 +1361,59 @@ local function loadUiLibrary()
 			end
 			return fn()
 		end)
-		if ok and type(res) == "table" and res.Window then
+		if ok and type(res) == "table" and res.CreateWindow then
 			return res
 		end
 	end
 	return nil
 end
 
--- The library puts its ScreenGui ("Dummy Kawaii") in CoreGui.
+-- WindUI puts its ScreenGuis ("WindUI", "WindUI/Notifications", ...) in gethui() or CoreGui.
+local WINDUI_GUI_NAMES = { "WindUI", "WindUI/Notifications", "WindUI/Dropdowns", "WindUI/Tooltips" }
 local function uiScreenGuis()
 	local out = {}
-	for _, holder in ipairs({ game:GetService("CoreGui"), lp:FindFirstChild("PlayerGui") }) do
-		for _, d in ipairs(holder:GetChildren()) do
-			if d:IsA("ScreenGui") and d.Name == "Dummy Kawaii" then
-				out[#out + 1] = d
+	local holders = { (gethui and gethui()) or nil, game:GetService("CoreGui"), lp:FindFirstChild("PlayerGui") }
+	for _, holder in ipairs(holders) do
+		if holder then
+			for _, d in ipairs(holder:GetChildren()) do
+				if d:IsA("ScreenGui") and table.find(WINDUI_GUI_NAMES, d.Name) then
+					out[#out + 1] = d
+				end
 			end
 		end
 	end
 	return out
 end
 
--- Remove the library UI left by an older run of this script.
+-- Remove the WindUI screens left by an older run of this script.
 for _, d in ipairs(uiScreenGuis()) do
 	pcall(function()
 		d:Destroy()
 	end)
 end
 
-local Library = loadUiLibrary()
-if not Library then
-	warn("[WarTycoon] UI library failed to load. Script stopped.")
+local WindUI = loadWindUI()
+if not WindUI then
+	warn("[WarTycoon] WindUI failed to load. Script stopped.")
 	getgenv().TycoonAutoStop = true
 	return
 end
 
-local Window = Library:Window({
+local Window = WindUI:CreateWindow({
 	Title = "War Tycoon Auto",
-	Desc = "Base auto-complete v2",
-	Icon = 105059922903197,
+	Author = "base auto-complete v2",
+	Icon = "anchor",
+	Folder = "WarTycoonAuto",
+	Size = UDim2.fromOffset(560, 460),
+	ToggleKey = Enum.KeyCode.LeftControl,
 	Theme = "Dark",
-	Config = {
-		Keybind = Enum.KeyCode.LeftControl,
-		Size = UDim2.new(0, 560, 0, 430),
-	},
-	CloseUIButton = {
-		Enabled = false,
-		Text = "War Tycoon",
+	Resizable = true,
+	HideSearchBar = true,
+	OpenButton = {
+		Enabled = true,
+		Title = "War Tycoon Auto",
 	},
 })
-
-local gui = uiScreenGuis()[1]
-if gui then
-	pcall(function()
-		gui.ResetOnSpawn = false
-	end)
-end
 
 local conns = {}
 local syncing = false -- true while a setter updates a widget (stops callback loops)
@@ -1422,10 +1429,84 @@ end
 
 local MODE_LABEL = { stand = "Stand", teleport = "Teleport", walk = "Walk" }
 local LABEL_MODE = { Stand = "stand", Teleport = "teleport", Walk = "walk" }
+local MODE_LIST = { "Stand", "Teleport", "Walk" }
+
+local function modeIndex(mode)
+	for i, n in ipairs(MODE_LIST) do
+		if LABEL_MODE[n] == mode then
+			return i
+		end
+	end
+	return 3
+end
+
+-- The Dock's ShipSpawner spawns the boats of MountSpawnerContent.Ship (Barracuda, Jetski, ...).
+local BOAT_FALLBACK = {
+	"Barracuda", "Ekranoplan", "Fairmile", "Independence X", "Jetski", "PG-02", "Pr. 206",
+	"Project 1124", "Sigma-Class Corvette", "USS Douglas", "USS Independence", "USS Zumwalt",
+	"Visby-Class Corvette",
+}
+
+local function boatNames()
+	local out = {}
+	local cfg = ReplicatedStorage:FindFirstChild("Configurations")
+	local content = cfg and cfg:FindFirstChild("Content")
+	local msc = content and content:FindFirstChild("MountSpawnerContent")
+	local ship = msc and msc:FindFirstChild("Ship")
+	local items = {}
+	if ship then
+		for _, m in ipairs(ship:GetChildren()) do
+			if m:IsA("Configuration") then
+				items[#items + 1] = { name = m.Name, order = tonumber(m:GetAttribute("LayoutOrder")) or 999 }
+			end
+		end
+	end
+	if #items == 0 then
+		for _, n in ipairs(BOAT_FALLBACK) do
+			items[#items + 1] = { name = n, order = 999 }
+		end
+	end
+	table.sort(items, function(a, b)
+		if a.order ~= b.order then
+			return a.order < b.order
+		end
+		return a.name < b.name
+	end)
+	for _, it in ipairs(items) do
+		out[#out + 1] = it.name
+	end
+	return out
+end
+
+local BOAT_LIST = boatNames()
+local BOAT_SET = {}
+for _, n in ipairs(BOAT_LIST) do
+	BOAT_SET[n] = true
+end
+local function pickBoat()
+	if BOAT_SET[State.boat] then
+		return State.boat
+	end
+	if BOAT_SET["Jetski"] then
+		return "Jetski"
+	end
+	return BOAT_LIST[1] or "Jetski"
+end
+local function boatIndex(name)
+	for i, n in ipairs(BOAT_LIST) do
+		if n == name then
+			return i
+		end
+	end
+	return 1
+end
+State.boat = pickBoat()
 
 local toggleComplete, toggleRebirth, toggleRespawn, toggleRepair
 local buyDropdown, speedSlider
-local cashLabel, pendingLabel, buttonsLabel, doingLabel
+local cashPara, pendingPara, buttonsPara, doingPara
+local toggleBoat, boatDropdown
+local currentBoat = State.boat
 
 -- Setters: change State, save the choice, and move the matching widget.
 
@@ -1446,7 +1527,7 @@ local function setRunning(on)
 	end
 	if toggleComplete and not syncing then
 		syncing = true
-		pcall(toggleComplete.SetValue, toggleComplete, on)
+		pcall(toggleComplete.Set, toggleComplete, on)
 		syncing = false
 	end
 end
@@ -1457,7 +1538,7 @@ local function setAutoRebirth(on)
 	saved.autoRebirth = on
 	if toggleRebirth and not syncing then
 		syncing = true
-		pcall(toggleRebirth.SetValue, toggleRebirth, on)
+		pcall(toggleRebirth.Set, toggleRebirth, on)
 		syncing = false
 	end
 end
@@ -1468,7 +1549,7 @@ local function setAutoRespawn(on)
 	saved.autoRespawn = on
 	if toggleRespawn and not syncing then
 		syncing = true
-		pcall(toggleRespawn.SetValue, toggleRespawn, on)
+		pcall(toggleRespawn.Set, toggleRespawn, on)
 		syncing = false
 	end
 end
@@ -1479,7 +1560,37 @@ local function setAutoRepair(on)
 	saved.autoRepair = on
 	if toggleRepair and not syncing then
 		syncing = true
-		pcall(toggleRepair.SetValue, toggleRepair, on)
+		pcall(toggleRepair.Set, toggleRepair, on)
+		syncing = false
+	end
+end
+
+local function setAutoBoat(on)
+	on = on and true or false
+	State.autoBoat = on
+	saved.autoBoat = on
+	if on then
+		boatNeed = true
+		boatRetryAt = 0
+	end
+	if toggleBoat and not syncing then
+		syncing = true
+		pcall(toggleBoat.Set, toggleBoat, on)
+		syncing = false
+	end
+end
+
+local function setBoat(name)
+	if type(name) ~= "string" or not BOAT_SET[name] then
+		return
+	end
+	State.boat = name
+	saved.boat = name
+	boatNeed = true
+	boatRetryAt = 0
+	if boatDropdown and not syncing then
+		syncing = true
+		pcall(boatDropdown.Select, boatDropdown, name)
 		syncing = false
 	end
 end
@@ -1495,7 +1606,7 @@ local function setBuyMode(mode)
 	end
 	if buyDropdown and not syncing and MODE_LABEL[mode] then
 		syncing = true
-		pcall(buyDropdown.SetValue, buyDropdown, MODE_LABEL[mode])
+		pcall(buyDropdown.Select, buyDropdown, MODE_LABEL[mode])
 		syncing = false
 	end
 end
@@ -1513,7 +1624,7 @@ local function setWalkSpeed(v)
 	end
 	if speedSlider and not syncing then
 		syncing = true
-		pcall(speedSlider.SetValue, speedSlider, v)
+		pcall(speedSlider.Set, speedSlider, v)
 		syncing = false
 	end
 end
@@ -1575,8 +1686,8 @@ farm:Section({ Title = "Buy Method" })
 buyDropdown = farm:Dropdown({
 	Title = "Buy Method",
 	Desc = "Stand: fast, one spot. Teleport: jump to button. Walk: pathfinding",
-	List = { "Stand", "Teleport", "Walk" },
-	Value = MODE_LABEL[State.buyMode],
+	Values = MODE_LIST,
+	Value = modeIndex(State.buyMode),
 	Callback = function(choice)
 		if not syncing then
 			local mode = LABEL_MODE[choice]
@@ -1592,10 +1703,12 @@ farm:Section({ Title = "Movement" })
 speedSlider = farm:Slider({
 	Title = "Walk Speed",
 	Desc = "1 to 1000. Keeps the speed after respawn",
-	Min = 1,
-	Max = 1000,
-	Rounding = 0,
-	Value = State.walkSpeed,
+	Step = 1,
+	Value = {
+		Min = 1,
+		Max = 1000,
+		Default = State.walkSpeed,
+	},
 	Callback = function(v)
 		if not syncing then
 			setWalkSpeed(v)
@@ -1605,15 +1718,10 @@ speedSlider = farm:Slider({
 
 farm:Section({ Title = "Status" })
 
-cashLabel = farm:Label({ Title = "Cash", Desc = "$0" })
-pendingLabel = farm:Label({ Title = "Pending", Desc = "$0" })
-buttonsLabel = farm:Label({ Title = "Buttons", Desc = "0 buyable now / 0 left" })
-doingLabel = farm:Label({ Title = "Doing", Desc = "Idle" })
-
--- Show the saved choices on the widgets.
-syncing = true
-pcall(buyDropdown.SetValue, buyDropdown, MODE_LABEL[State.buyMode])
-syncing = false
+cashPara = farm:Paragraph({ Title = "Cash", Desc = "$0" })
+pendingPara = farm:Paragraph({ Title = "Pending", Desc = "$0" })
+buttonsPara = farm:Paragraph({ Title = "Buttons", Desc = "0 buyable now / 0 left" })
+doingPara = farm:Paragraph({ Title = "Doing", Desc = "Idle" })
 
 ---------------------------------------------------------------------------
 -- Tab: Auto Help
@@ -1621,59 +1729,84 @@ syncing = false
 
 local help = Window:Tab({ Title = "Auto Help", Icon = "circle-help" })
 
+help:Section({ Title = "Auto Help" })
+
+toggleBoat = help:Toggle({
+	Title = "Auto Spawn Boats",
+	Desc = "Go to the boat spawner and spawn the chosen boat. Spawns it again after respawn",
+	Value = State.autoBoat,
+	Callback = function(v)
+		if not syncing then
+			setAutoBoat(v)
+		end
+	end,
+})
+
+boatDropdown = help:Dropdown({
+	Title = "Boat",
+	Desc = "Boat to spawn at the Dock's ShipSpawner",
+	Values = BOAT_LIST,
+	Value = boatIndex(currentBoat),
+	Callback = function(choice)
+		if not syncing and BOAT_SET[choice] then
+			setBoat(choice)
+		end
+	end,
+})
+
 help:Section({ Title = "How to use" })
 
-help:Label({
+help:Paragraph({
+	Title = "Auto Spawn Boats",
+	Desc = "Turn it on and pick a Boat. The script teleports to the Dock boat spawner and spawns that boat. After death it respawns, teleports back and spawns the boat again. Pick a boat you own.",
+})
+help:Paragraph({
 	Title = "1. Auto Complete",
 	Desc = "Turn it on. The script buys buttons, collects cash, pumps the pumps and upgrades them.",
 })
-help:Label({
+help:Paragraph({
 	Title = "2. Buy Method",
 	Desc = "Stand: buys fast from one spot. Teleport: jumps to each button. Walk: walks the base.",
 })
-help:Label({
+help:Paragraph({
 	Title = "3. Walk Speed",
 	Desc = "Drag the slider from 1 to 1000. The speed stays after you respawn.",
 })
-help:Label({
+help:Paragraph({
 	Title = "4. Auto Rebirth",
 	Desc = "When the base is complete, the script earns the Rebirth cost and calls Rebirth.",
 })
-help:Label({
+help:Paragraph({
 	Title = "5. Auto Respawn",
 	Desc = "After death, the script presses SKIP on the kill screen at once.",
 })
-help:Label({
+help:Paragraph({
 	Title = "6. Auto Repair",
 	Desc = "When a generator breaks and Cash is enough, the script fixes it. Power Generator first.",
 })
 
 help:Section({ Title = "Status rows" })
 
-help:Label({ Title = "Cash", Desc = "Money in your wallet." })
-help:Label({
+help:Paragraph({ Title = "Cash", Desc = "Money in your wallet." })
+help:Paragraph({
 	Title = "Pending",
 	Desc = "Cash waiting in collectors. The script touches collectors to take it.",
 })
-help:Label({
+help:Paragraph({
 	Title = "Buttons",
 	Desc = "Buttons you can buy now / buttons still left to buy.",
 })
-help:Label({ Title = "Doing", Desc = "What the script is doing right now." })
+help:Paragraph({ Title = "Doing", Desc = "What the script is doing right now." })
 
 help:Section({ Title = "Panel" })
 
-help:Label({
+help:Paragraph({
 	Title = "Hide / show",
 	Desc = "Press LeftControl to hide or show the window.",
 })
-help:Label({
-	Title = "Move / resize",
-	Desc = "Drag the top bar to move the window. Drag the corner to resize it.",
-})
-help:Label({
+help:Paragraph({
 	Title = "Save",
-	Desc = "Switches, Buy Method and Walk Speed are saved. They stay after a reload.",
+	Desc = "Switches, Buy Method, Walk Speed, Boat and Auto Spawn Boats are saved. They stay after a reload.",
 })
 
 ---------------------------------------------------------------------------
@@ -1705,19 +1838,19 @@ conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 	local buttonsText = string.format("%d buyable now / %d left", ready, remaining)
 	if cashText ~= lastCash then
 		lastCash = cashText
-		cashLabel:SetDesc(cashText)
+		cashPara:SetDesc(cashText)
 	end
 	if pendingText ~= lastPending then
 		lastPending = pendingText
-		pendingLabel:SetDesc(pendingText)
+		pendingPara:SetDesc(pendingText)
 	end
 	if buttonsText ~= lastButtons then
 		lastButtons = buttonsText
-		buttonsLabel:SetDesc(buttonsText)
+		buttonsPara:SetDesc(buttonsText)
 	end
 	if State.action ~= lastDoing then
 		lastDoing = State.action
-		doingLabel:SetDesc(State.action)
+		doingPara:SetDesc(State.action)
 	end
 end)
 
@@ -1730,10 +1863,15 @@ local function destroy()
 		end)
 	end
 	pcall(function()
-		if gui then
-			gui:Destroy()
+		if Window and Window.Destroy then
+			Window:Destroy()
 		end
 	end)
+	for _, d in ipairs(uiScreenGuis()) do
+		pcall(function()
+			d:Destroy()
+		end)
+	end
 end
 
 getgenv().TycoonAutoUI = {
@@ -1744,9 +1882,10 @@ getgenv().TycoonAutoUI = {
 	setAutoRebirth = setAutoRebirth,
 	setAutoRespawn = setAutoRespawn,
 	setAutoRepair = setAutoRepair,
+	setAutoBoat = setAutoBoat,
+	setBoat = setBoat,
 	state = State,
 }
-
 
 ---------------------------------------------------------------------------
 -- Main loop
@@ -2085,7 +2224,8 @@ local function respawnCheck()
 			table.clear(unreachable)
 		end
 	end
-	if not State.autoRespawn then
+	-- With Auto Spawn Boats on, the respawn skip also runs (the boat is spawned again after it).
+	if not (State.autoRespawn or State.autoBoat) then
 		deadChar, nextRespawnFire = nil, 0
 		return
 	end
@@ -2117,6 +2257,216 @@ local function respawnCheck()
 	end
 end
 
+---------------------------------------------------------------------------
+-- Auto Spawn Boats (Auto Help tab)
+---------------------------------------------------------------------------
+
+-- The Dock's ShipSpawner prompt sits on the BoatSpawner part (Dock Path.Spawner.BoatSpawner).
+-- The game's Spawn button fires ReplicatedStorage.Packages.Knit.Services.MountService.RE.SpawnMount
+-- with the boat name. The server spawns a model named after the boat in
+-- Workspace["Game Systems"]["Boat Workspace"] (attribute Owner = player name) and replaces an
+-- older boat of that player. Checked in game: FireServer("Jetski") spawned a new Jetski in
+-- about 0.5 s; a fire from 400 studs away also replaced it, so the server has no distance
+-- check. The script still teleports to the spawner part first, as the game intends.
+-- Owned boats: MountInfoService.RF.PlayerOwnsMount:InvokeServer(name) returns "Owned" for a
+-- boat the player owns ("Purchase" for Barracuda, not owned).
+local BOAT_TELEPORT_OFFSET = Vector3.new(0, 4, 0)
+local BOAT_RETRY_SECONDS = 30
+local boatLastChar = lp.Character
+local boatLastError = nil
+
+-- The BoatSpawner part of our base (nil until Dock Path is bought; after a Rebirth it is gone
+-- until Dock Path is bought again).
+local function boatSpawnerOf(ty)
+	if not ty then
+		return nil
+	end
+	local po = ty:FindFirstChild("PurchasedObjects")
+	if not po then
+		return nil
+	end
+	local dock = po:FindFirstChild("Dock Path")
+	if dock then
+		local holder = dock:FindFirstChild("Spawner", true)
+		local part = holder and holder:FindFirstChild("BoatSpawner")
+		if part and part:IsA("BasePart") then
+			return part
+		end
+	end
+	for _, d in ipairs(po:GetDescendants()) do
+		if d.Name == "BoatSpawner" and d:IsA("BasePart") then
+			return d
+		end
+	end
+	return nil
+end
+
+-- Our boat of this name in the shared Boat Workspace (boat models carry Owner = player name).
+local function findOurBoat(name)
+	local gs = workspace:FindFirstChild("Game Systems")
+	local bw = gs and gs:FindFirstChild("Boat Workspace")
+	if not bw then
+		return nil
+	end
+	for _, m in ipairs(bw:GetChildren()) do
+		if m.Name == name then
+			local owner = m:GetAttribute("Owner")
+			if owner == nil or owner == lp.Name then
+				return m
+			end
+		end
+	end
+	return nil
+end
+
+-- The game's own checks before the Spawn button fires: the boat must be owned and the player
+-- must have enough parts. Unknown (remote missing or error) counts as allowed.
+local function mountInfoRf(name)
+	local pk = ReplicatedStorage:FindFirstChild("Packages")
+	local services = pk and pk:FindFirstChild("Knit")
+	services = services and services:FindFirstChild("Services")
+	local mi = services and services:FindFirstChild("MountInfoService")
+	local rf = mi and mi:FindFirstChild("RF")
+	return rf and rf:FindFirstChild(name)
+end
+
+local function boatSpawnAllowed(name)
+	local own = mountInfoRf("PlayerOwnsMount")
+	if own and own:IsA("RemoteFunction") then
+		local ok, res = pcall(function()
+			return own:InvokeServer(name)
+		end)
+		if ok and res ~= "Owned" then
+			return false, tostring(res) == "Purchase" and "not owned" or ("blocked: " .. tostring(res))
+		end
+	end
+	local parts = mountInfoRf("HasEnoughParts")
+	if parts and parts:IsA("RemoteFunction") then
+		local ok, res = pcall(function()
+			return parts:InvokeServer(name)
+		end)
+		if ok and res == false then
+			return false, "not enough parts"
+		end
+	end
+	return true
+end
+
+-- Teleport to the boat spawner and fire SpawnMount. True when a new boat model appears.
+local function spawnBoatNow(ty, name)
+	local part = boatSpawnerOf(ty)
+	if not part then
+		return false, "no boat spawner"
+	end
+	local char, hrp = getChar()
+	if not char or not hrp then
+		return false, "no character"
+	end
+	local spot = part.Position + BOAT_TELEPORT_OFFSET
+	if (hrp.Position - spot).Magnitude > 6 then
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.CFrame = CFrame.new(spot)
+		task.wait(0.3)
+	end
+	local ev = mountInfoRf("SpawnMount")
+	local re = ev and ev.Parent
+	if not re or re.Name ~= "RE" or not ev:IsA("RemoteEvent") then
+		return false, "no SpawnMount remote"
+	end
+	local old = findOurBoat(name)
+	pcall(function()
+		ev:FireServer(name)
+	end)
+	local t0 = os.clock()
+	while os.clock() - t0 < 2.5 do
+		task.wait(0.1)
+		local cur = findOurBoat(name)
+		if cur and cur ~= old then
+			return true
+		end
+	end
+	return false, "boat did not appear"
+end
+
+-- One step of Auto Spawn Boats, called from its own loop.
+local function boatTick()
+	if not State.autoBoat then
+		boatNeed = false
+		boatLastChar = lp.Character
+		if not State.running and string.sub(State.action, 1, 5) == "Boat:" then
+			State.action = "Idle"
+		end
+		return
+	end
+	local char = lp.Character
+	if char ~= boatLastChar then
+		boatLastChar = char
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum and hum.Health > 0 then
+			-- A new character after a respawn: spawn the chosen boat again.
+			boatNeed = true
+			boatRetryAt = 0
+		end
+	end
+	if not char then
+		return
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then
+		return
+	end
+	local name = State.boat
+	if not boatNeed and findOurBoat(name) then
+		return
+	end
+	if os.clock() < boatRetryAt or State.rebirthing then
+		return
+	end
+	local ty = getTycoon()
+	if not ty or not boatSpawnerOf(ty) then
+		-- Dock Path is not bought yet (or the base is reset after a Rebirth): check again soon.
+		boatNeed = true
+		boatRetryAt = os.clock() + 2
+		return
+	end
+	local allowed, why = boatSpawnAllowed(name)
+	if not allowed then
+		boatNeed = false
+		boatRetryAt = os.clock() + BOAT_RETRY_SECONDS
+		if not State.running then
+			State.action = "Boat: " .. name .. " (" .. tostring(why) .. ")"
+		end
+		if boatLastError ~= name .. "|" .. tostring(why) then
+			boatLastError = name .. "|" .. tostring(why)
+			print("[TycoonAuto] boat " .. name .. " not spawned: " .. tostring(why))
+		end
+		return
+	end
+	if not State.running then
+		State.action = "Spawning boat: " .. name
+	end
+	local ok, err = spawnBoatNow(ty, name)
+	if ok then
+		boatNeed = false
+		boatRetryAt = 0
+		boatLastError = nil
+		if not State.running then
+			State.action = "Boat: " .. name .. " spawned"
+		end
+		print("[TycoonAuto] spawned boat " .. name)
+	else
+		boatNeed = true
+		boatRetryAt = os.clock() + BOAT_RETRY_SECONDS
+		if not State.running then
+			State.action = "Boat: " .. name .. " not spawned (" .. tostring(err) .. ")"
+		end
+		if boatLastError ~= name .. "|" .. tostring(err) then
+			boatLastError = name .. "|" .. tostring(err)
+			warn("[TycoonAuto] boat " .. name .. " not spawned: " .. tostring(err))
+		end
+	end
+end
+
 local function main()
 	State.lastBuyAt = os.clock()
 	while not State.destroyed do
@@ -2141,6 +2491,14 @@ task.spawn(function()
 	while not State.destroyed do
 		pcall(respawnCheck)
 		task.wait(0.08)
+	end
+end)
+
+-- Auto Spawn Boats has its own loop too.
+task.spawn(function()
+	while not State.destroyed do
+		pcall(boatTick)
+		task.wait(0.15)
 	end
 end)
 
