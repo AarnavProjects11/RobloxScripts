@@ -46,16 +46,19 @@ local CONFIG = {
 	doneAfterIdle = 15,     -- stop when only non-Cash buttons remain for this long
 	walkTimeout = 40,       -- max seconds for one pathfinding walk
 	walkRetries = 3,        -- path recomputes before giving up
-	unreachableSkip = 60,   -- seconds to skip a button with no path
-	stuckSkip = 30,         -- seconds to skip a button that could not be reached
+	unreachableSkip = 25,   -- seconds to skip a button with no path
+	stuckSkip = 15,         -- seconds to skip a button that could not be reached
+	unreachableRetry = 30,  -- seconds until a walk-failed button gets another chance
 }
 
 -- Buttons / collectors that could not be reached are skipped until os.clock() passes this time.
 local skipUntil = {}
 local collectorSkip = {}
--- Walk mode: failed reach counts and buttons given up on for this base.
+-- Walk mode: failed reach counts, and until when a walk-failed button is given up on.
 local reachFails = {}
 local unreachable = {}
+-- Read-only view of the skip tables, handy when testing from the console.
+getgenv().TycoonAutoDebug = { skipUntil = skipUntil, collectorSkip = collectorSkip, unreachable = unreachable, reachFails = reachFails }
 
 local TELEPORT_SIDES = {
 	Vector3.new(3.2, 0, 0),
@@ -508,7 +511,7 @@ local function pickButton(ty, cash)
 	local best, bestRank = nil, math.huge
 	local now = os.clock()
 	for _, btn in ipairs(ub:GetChildren()) do
-		local skipped = unreachable[btn] or (skipUntil[btn] ~= nil and now < skipUntil[btn])
+		local skipped = (unreachable[btn] ~= nil and now < unreachable[btn]) or (skipUntil[btn] ~= nil and now < skipUntil[btn])
 		if not skipped and isOwnedType(btn) and btn:FindFirstChild("Gradient", true) and isGateOpen(btn) and isBuyable(btn, cash) then
 			local price = tonumber(btn:GetAttribute("Price")) or 0
 			local r = buttonRank(btn, price, pos)
@@ -519,6 +522,27 @@ local function pickButton(ty, cash)
 		end
 	end
 	return best
+end
+
+-- The affordable button that will come off skip soonest, and when. Used to wait for a retry
+-- instead of going to the collector while Cash can already buy something.
+local function nextRetry(ty, cash)
+	local ub = ty:FindFirstChild("UnpurchasedButtons")
+	if not ub then
+		return nil, nil
+	end
+	local now = os.clock()
+	local bestBtn, bestAt = nil, math.huge
+	for _, btn in ipairs(ub:GetChildren()) do
+		if isOwnedType(btn) and btn:FindFirstChild("Gradient", true) and isGateOpen(btn) and isBuyable(btn, cash) then
+			for _, at in ipairs({ skipUntil[btn], unreachable[btn] }) do
+				if at and at > now and at < bestAt then
+					bestBtn, bestAt = btn, at
+				end
+			end
+		end
+	end
+	return bestBtn, bestAt
 end
 
 -- Count buttons that remain, and how many of them are Cash or Rebirth buttons.
@@ -545,7 +569,7 @@ local function hasActionable(ty)
 		return false
 	end
 	for _, b in ipairs(ub:GetChildren()) do
-		if not unreachable[b] and b:FindFirstChild("Gradient", true) and isGateOpen(b) then
+		if (unreachable[b] == nil or os.clock() >= unreachable[b]) and b:FindFirstChild("Gradient", true) and isGateOpen(b) then
 			local kind = b:GetAttribute("ButtonType")
 			if kind == "Cash" then
 				return true
@@ -558,6 +582,21 @@ local function hasActionable(ty)
 		end
 	end
 	return false
+end
+
+-- If an affordable button is only on skip, wait for its retry. Returns true when the button is
+-- ready again, so the caller should pick it. This keeps the script buying while Cash can
+-- already buy something, instead of collecting or buying upgrades.
+local function waitForRetry(ty)
+	local retryBtn, retryAt = nextRetry(ty, getCash())
+	if not retryBtn or not hasActionable(ty) then
+		return false
+	end
+	State.action = "Waiting to retry " .. retryBtn.Name
+	while State.running and os.clock() < retryAt do
+		task.wait(math.min(0.25, retryAt - os.clock()))
+	end
+	return State.running
 end
 
 ---------------------------------------------------------------------------
@@ -1828,12 +1867,30 @@ local function cycle()
 	local cash = getCash()
 	local btn = pickButton(ty, cash)
 
+	-- Every affordable button is on a short skip (a walk failed): wait for the next retry.
+	if not btn then
+		waitForRetry(ty)
+		if not State.running then
+			return
+		end
+		cash = getCash()
+		btn = pickButton(ty, cash)
+	end
+
 	-- Only go to the collector when the cash on hand cannot buy the next button.
 	if not btn and getCtc() > 0 then
 		State.action = "Collecting cash"
 		collectCash(ty)
 		cash = getCash()
 		btn = pickButton(ty, cash)
+		if not btn then
+			waitForRetry(ty)
+			if not State.running then
+				return
+			end
+			cash = getCash()
+			btn = pickButton(ty, cash)
+		end
 	end
 
 	-- Still not enough: pump for more pending income, then collect it.
@@ -1848,6 +1905,14 @@ local function cycle()
 			collectCash(ty)
 			cash = getCash()
 			btn = pickButton(ty, cash)
+			if not btn then
+				waitForRetry(ty)
+				if not State.running then
+					return
+				end
+				cash = getCash()
+				btn = pickButton(ty, cash)
+			end
 		end
 	end
 	if not State.running then
@@ -1874,8 +1939,8 @@ local function cycle()
 			if State.buyMode == "walk" then
 				reachFails[btn] = (reachFails[btn] or 0) + 1
 				if reachFails[btn] >= 3 then
-					-- Give up on this button for the current base after 3 failed walks.
-					unreachable[btn] = true
+					-- Give up on this button after 3 failed walks, but try it again later.
+					unreachable[btn] = os.clock() + CONFIG.unreachableRetry
 					skipUntil[btn] = nil
 				else
 					skipUntil[btn] = os.clock() + ((why == "nopath") and CONFIG.unreachableSkip or CONFIG.stuckSkip)
