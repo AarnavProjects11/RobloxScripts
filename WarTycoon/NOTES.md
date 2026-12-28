@@ -157,3 +157,31 @@ Saved so a later session can continue without re-reversing.
   It has an Auto Repair switch (saved as `TycoonAutoSaved.autoRepair`, default ON,
   `TycoonAutoUI.setAutoRepair`). With the switch off no repair is tried and a broken box does
   not block the "Done: base complete" stop.
+
+## v2 - new panel with tabs (2026-12-28)
+
+`tycoon_autocomplete_v2.lua` is a copy of `tycoon_autocomplete.lua` with a new panel built
+with the x2zu Stellar UI library. The old script stays as it is; v2 is a separate file.
+Both use the same `TycoonAutoSaved` / `TycoonAutoStop` / `TycoonAutoUI` hooks, so loading
+one stops the other (v2 also removes the library ScreenGui left by an older run).
+
+- The x2zu library link (`x2zu/OPEN-SOURCE-UI-ROBLOX/.../Tools/Framework.luau`) now returns
+  404. Copies of the library are in `WarTycoon/ui/Framework.luau` and
+  `WarTycoon/ui/Icon.lua`. The v2 script loads our copy first, then the public mirror
+  `MerrySubs4t/fetching/Tools/Framework.luau`, then the old x2zu link. Our Framework copy
+  loads the icon list from our repo first (then Dummyrme/Library, then an empty table).
+- Window: "War Tycoon Auto" (560 x 430, Dark theme, resizable, centre of the screen).
+  LeftControl hides and shows the window. The library's ScreenGui is named
+  "Dummy Kawaii" in CoreGui; `destroy()` destroys it.
+- Tab "Auto Farm": Toggles Auto Complete, Auto Rebirth, Auto Respawn, Auto Repair; Dropdown
+  Buy Method (Stand / Teleport / Walk); Slider Walk Speed (1..1000, Rounding 0); Labels
+  Status: Cash, Pending, Buttons, Doing (updated every 0.15 s, only when the text changes).
+- Tab "Auto Help": text rows that explain each switch, each status row and the panel.
+- Library quirks: Toggle fires its Callback 0.1 s after creation with the start value;
+  Toggle:SetValue(v) and Dropdown:SetValue(v) fire the Callback again; Label has SetDesc;
+  Dropdown shows "--" until SetValue; CloseUIButton must always be a table. A `syncing`
+  flag in the v2 setters stops the setter -> widget -> callback loop.
+- Checked live with Real MCP (client 24156): v2 loaded with no errors; tabs Auto Farm and
+  Auto Help are there; the dropdown showed the saved mode (Teleport) and the slider the
+  saved speed (36); setAutoRepair, setAutoRebirth, setWalkSpeed (77 -> humanoid 77, slider
+  77), setBuyMode (Walk <-> Teleport, dropdown text) and setRunning on/off all passed.
