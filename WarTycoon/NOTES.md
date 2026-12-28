@@ -120,4 +120,15 @@ Saved so a later session can continue without re-reversing.
     to a base Collector first. On success it waits for the Rebirth to apply and the new base
     buttons to appear, clears skips and keeps running for the next Rebirth. With the switch off,
     a complete base stops the script ("Done: base complete").
-- Checked in game with Madium (client 24496): both buy modes bought buttons.
+  - Auto Respawn switch (saved as `TycoonAutoSaved.autoRespawn`, default ON,
+    `TycoonAutoUI.setAutoRespawn`): the death screen's SKIP button
+    (`PlayerGui.UI.Container.Screen.DeathScreen.Bottombar.Respawn.Button`) fires
+    `ReplicatedStorage.Remotes.KillCamSkipEvent:FireServer()`, and the server respawns the
+    character at once. Measured in game: respawn 2.18 s after a kill without it, 0.12 s after
+    firing it 0.3 s after the kill. A fire in the same moment as the death is ignored, so the
+    script fires it 0.3 s after the Humanoid dies and repeats every 0.4 s until the new
+    character is alive (own loop, every 0.08 s, works with Auto Complete off too).
+    A new character clears the walk skip tables (skipUntil, collectorSkip, reachFails,
+    unreachable) that filled up while the character was dead.
+- Checked in game with Real MCP (client 24156, 2026-12-28): Auto Respawn respawned the
+  character ~0.4 s after death in walk, teleport and stand mode; the mode kept running.
