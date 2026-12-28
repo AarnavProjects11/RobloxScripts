@@ -111,8 +111,10 @@ Saved so a later session can continue without re-reversing.
   - Minimize button collapses the panel to a small pill; drag the header to move it.
   - Auto Rebirth switch (saved as `TycoonAutoSaved.autoRebirth`, `TycoonAutoUI.setAutoRebirth`):
     the base counts as complete when no reachable Cash button and no Rebirth button with its
-    requirement met is left. A walk button that fails 3 times is marked unreachable for that base
-    (reachFails / unreachable) so it does not block completion. After 15 s idle on a complete
+    requirement met is left. A walk button that fails 3 times is skipped for 30 s (reachFails /
+    unreachable as a retry time) so it does not block completion, then it is tried again. While
+    affordable buttons are only on a skip, the script waits for the retry ("Waiting to retry X")
+    instead of going to the collector. After 15 s idle on a complete
     base: if Cash < next Rebirth cost it keeps pumping/collecting and shows
     "Earning for Rebirth: $x / $y"; otherwise it calls RequestRebirth. On "NotInBase" it goes back
     to a base Collector first. On success it waits for the Rebirth to apply and the new base
