@@ -103,6 +103,7 @@ local State = {
 	autoRespawn = saved.autoRespawn ~= false, -- respawn right after death (skip the kill cam)
 	autoRepair = saved.autoRepair ~= false, -- repair broken base generators (ElectricalBoxes)
 	autoBoat = saved.autoBoat == true, -- spawn the chosen boat at the Dock boat spawner (Auto Help tab)
+	autoDock = saved.autoDock == true, -- Auto Help tab: Auto Farm that buys only the boat dock buttons
 	boatStatus = "Off", -- Auto Help tab: what Auto Spawn Boats is doing (or why it waits)
 	boat = (type(saved.boat) == "string" and saved.boat ~= "") and saved.boat or "Jetski", -- boat for Auto Spawn Boats
 	rebirthing = false, -- a RequestRebirth call is in progress
@@ -663,6 +664,22 @@ local function isOwnedType(btn)
 	return kind == "Cash" or kind == "Rebirth"
 end
 
+-- Boat dock buttons: Dock Path and the dock buildings around it (ship, hovercraft and submarine
+-- docks). Weapon givers and the Gunship are not part of the docks.
+local DOCK_WORDS = { "dock", "ship", "boat", "naval", "hovercraft", "submarine", "harbor" }
+local function isDockButton(btn)
+	local name = string.lower(btn.Name)
+	if string.find(name, "giver", 1, true) or string.find(name, "gunship", 1, true) then
+		return false
+	end
+	for _, word in ipairs(DOCK_WORDS) do
+		if string.find(name, word, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
 -- Can this button be bought/unlocked right now?
 local function isBuyable(btn, cash)
 	local kind = btn:GetAttribute("ButtonType")
@@ -688,7 +705,7 @@ local function pickButton(ty, cash)
 	local now = os.clock()
 	for _, btn in ipairs(ub:GetChildren()) do
 		local skipped = (unreachable[btn] ~= nil and now < unreachable[btn]) or (skipUntil[btn] ~= nil and now < skipUntil[btn])
-		if not skipped and isOwnedType(btn) and btn:FindFirstChild("Gradient", true) and isGateOpen(btn) and isBuyable(btn, cash) then
+		if not skipped and isOwnedType(btn) and (not State.autoDock or isDockButton(btn)) and btn:FindFirstChild("Gradient", true) and isGateOpen(btn) and isBuyable(btn, cash) then
 			local price = tonumber(btn:GetAttribute("Price")) or 0
 			local r = buttonRank(btn, price, pos)
 			if r < bestRank then
@@ -710,7 +727,7 @@ local function nextRetry(ty, cash)
 	local now = os.clock()
 	local bestBtn, bestAt = nil, math.huge
 	for _, btn in ipairs(ub:GetChildren()) do
-		if isOwnedType(btn) and btn:FindFirstChild("Gradient", true) and isGateOpen(btn) and isBuyable(btn, cash) then
+		if isOwnedType(btn) and (not State.autoDock or isDockButton(btn)) and btn:FindFirstChild("Gradient", true) and isGateOpen(btn) and isBuyable(btn, cash) then
 			for _, at in ipairs({ skipUntil[btn], unreachable[btn] }) do
 				if at and at > now and at < bestAt then
 					bestBtn, bestAt = btn, at
@@ -1508,7 +1525,7 @@ State.boat = pickBoat()
 local toggleComplete, toggleRebirth, toggleRespawn, toggleRepair
 local buyDropdown, speedSlider
 local cashPara, pendingPara, buttonsPara, doingPara
-local toggleBoat, boatDropdown, boatStatusPara
+local toggleBoat, toggleDock, boatDropdown, boatStatusPara
 local currentBoat = State.boat
 
 -- Setters: change State, save the choice, and move the matching widget.
@@ -1527,6 +1544,16 @@ local function setRunning(on)
 		State.action = "Starting..."
 	else
 		State.action = "Idle"
+		-- Auto Buy Dock runs inside Auto Complete. Turning Auto Complete off ends dock mode too.
+		if State.autoDock then
+			State.autoDock = false
+			saved.autoDock = false
+			if toggleDock and not syncing then
+				syncing = true
+				pcall(toggleDock.Set, toggleDock, false)
+				syncing = false
+			end
+		end
 	end
 	if toggleComplete and not syncing then
 		syncing = true
@@ -1580,6 +1607,27 @@ local function setAutoBoat(on)
 		syncing = true
 		pcall(toggleBoat.Set, toggleBoat, on)
 		syncing = false
+	end
+end
+
+-- Auto Buy Dock is an Auto Farm that buys only the boat dock buttons. It turns Auto Complete
+-- on, so the script earns Cash and collects it, but the button picker skips every non-dock button.
+local function setAutoDock(on)
+	on = on and true or false
+	State.autoDock = on
+	saved.autoDock = on
+	if toggleDock and not syncing then
+		syncing = true
+		pcall(toggleDock.Set, toggleDock, on)
+		syncing = false
+	end
+	if on then
+		if not State.running then
+			setRunning(true)
+		end
+		State.action = "Auto Buy Dock: looking for boat dock buttons"
+	elseif State.running then
+		State.action = "Starting..."
 	end
 end
 
@@ -1740,7 +1788,18 @@ toggleBoat = help:Toggle({
 	Value = State.autoBoat,
 	Callback = function(v)
 		if not syncing then
-			setAutoBoat(v)
+				setAutoBoat(v)
+			end
+		end,
+})
+
+toggleDock = help:Toggle({
+	Title = "Auto Buy Dock",
+	Desc = "Auto Farm for the boat docks only: earns Cash and buys Dock Path, ship, hovercraft and submarine dock buttons",
+	Value = State.autoDock,
+	Callback = function(v)
+		if not syncing then
+			setAutoDock(v)
 		end
 	end,
 })
@@ -1764,6 +1823,10 @@ help:Section({ Title = "How to use" })
 help:Paragraph({
 	Title = "Auto Spawn Boats",
 	Desc = "Turn it on and pick a Boat. The script teleports to the Dock boat spawner and spawns that boat. After death it respawns, teleports back and spawns the boat again. Pick a boat you own. Your base must have Dock Path. A new base after a Rebirth has no Dock Path until the button is bought.",
+})
+help:Paragraph({
+	Title = "Auto Buy Dock",
+	Desc = "Turns Auto Complete on, but buys only the boat dock buttons: Dock Path, ship, hovercraft and submarine docks. It earns Cash until a dock button can be bought. Turn Auto Complete off to stop it.",
 })
 help:Paragraph({
 	Title = "1. Auto Complete",
@@ -1811,7 +1874,7 @@ help:Paragraph({
 })
 help:Paragraph({
 	Title = "Save",
-	Desc = "Switches, Buy Method, Walk Speed, Boat and Auto Spawn Boats are saved. They stay after a reload.",
+	Desc = "Switches, Buy Method, Walk Speed, Boat, Auto Spawn Boats and Auto Buy Dock are saved. They stay after a reload.",
 })
 
 ---------------------------------------------------------------------------
@@ -1892,6 +1955,7 @@ getgenv().TycoonAutoUI = {
 	setAutoRespawn = setAutoRespawn,
 	setAutoRepair = setAutoRepair,
 	setAutoBoat = setAutoBoat,
+	setAutoDock = setAutoDock,
 	setBoat = setBoat,
 	state = State,
 }
@@ -2078,7 +2142,7 @@ local function standCycle()
 
 	-- Complete: no Cash button, no unlockable Rebirth button and no broken generator left
 	-- for a while.
-	if State.running and not hasActionable(ty) and not (State.autoRepair and hasBrokenBox(ty)) and os.clock() - (State.lastBuyAt or os.clock()) >= CONFIG.doneAfterIdle then
+	if State.running and not State.autoDock and not hasActionable(ty) and not (State.autoRepair and hasBrokenBox(ty)) and os.clock() - (State.lastBuyAt or os.clock()) >= CONFIG.doneAfterIdle then
 		if handleComplete(ty) == "off" then
 			State.action = "Done: base complete"
 			setRunning(false)
@@ -2191,18 +2255,18 @@ local function cycle()
 			task.wait(0.5)
 		end
 	elseif CONFIG.upgrades then
-		State.action = "Earning cash"
+		State.action = State.autoDock and "Auto Buy Dock: earning cash for dock buttons" or "Earning cash"
 		tryUpgrade(svc, cash)
 		task.wait(0.3)
 	else
-		State.action = "Earning cash"
+		State.action = State.autoDock and "Auto Buy Dock: earning cash for dock buttons" or "Earning cash"
 		task.wait(0.2)
 	end
 
 	-- Stop when only non-Cash buttons remain for a while.
 	-- Complete: no Cash button, no unlockable Rebirth button and no broken generator left
 	-- for a while.
-	if State.running and not hasActionable(ty) and not (State.autoRepair and hasBrokenBox(ty)) and os.clock() - (State.lastBuyAt or os.clock()) >= CONFIG.doneAfterIdle then
+	if State.running and not State.autoDock and not hasActionable(ty) and not (State.autoRepair and hasBrokenBox(ty)) and os.clock() - (State.lastBuyAt or os.clock()) >= CONFIG.doneAfterIdle then
 		if handleComplete(ty) == "off" then
 			State.action = "Done: base complete"
 			setRunning(false)
@@ -2339,6 +2403,29 @@ local function mountInfoRf(name)
 	return rf and rf:FindFirstChild(name)
 end
 
+-- The Spawn button's remote: MountService.RE.SpawnMount (older servers: MountInfoService).
+local function spawnMountEvent()
+	local pk = ReplicatedStorage:FindFirstChild("Packages")
+	local services = pk and pk:FindFirstChild("Knit")
+	services = services and services:FindFirstChild("Services")
+	if not services then
+		return nil
+	end
+	for _, svcName in ipairs({ "MountService", "MountInfoService" }) do
+		local svc = services:FindFirstChild(svcName)
+		if svc then
+			for _, folderName in ipairs({ "RE", "RF" }) do
+				local folder = svc:FindFirstChild(folderName)
+				local ev = folder and folder:FindFirstChild("SpawnMount")
+				if ev and ev:IsA("RemoteEvent") then
+					return ev
+				end
+			end
+		end
+	end
+	return nil
+end
+
 local function boatSpawnAllowed(name)
 	local own = mountInfoRf("PlayerOwnsMount")
 	if own and own:IsA("RemoteFunction") then
@@ -2377,9 +2464,8 @@ local function spawnBoatNow(ty, name)
 		hrp.CFrame = CFrame.new(spot)
 		task.wait(0.3)
 	end
-	local ev = mountInfoRf("SpawnMount")
-	local re = ev and ev.Parent
-	if not re or re.Name ~= "RE" or not ev:IsA("RemoteEvent") then
+	local ev = spawnMountEvent()
+	if not ev then
 		return false, "no SpawnMount remote"
 	end
 	local old = findOurBoat(name)
@@ -2429,7 +2515,7 @@ local function boatTick()
 	end
 	local name = State.boat
 	if not boatNeed and findOurBoat(name) then
-		State.boatStatus = name .. " is in the water"
+		State.boatStatus = name .. " spawned at the Dock"
 		return
 	end
 	if State.rebirthing then
@@ -2496,7 +2582,8 @@ end
 local function main()
 	State.lastBuyAt = os.clock()
 	while not State.destroyed do
-		if not State.running then
+		-- Auto Spawn Boats holds the character at the Dock, so the Auto Farm cycle waits.
+		if not State.running or State.autoBoat then
 			task.wait(0.15)
 		else
 			local ok, err = pcall(cycle)
