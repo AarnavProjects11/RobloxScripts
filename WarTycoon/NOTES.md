@@ -213,6 +213,29 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   new model; success -> "Boat: X spawned", failure -> retry in 30 s. Missing Dock Path ->
   Boat status "Dock Path is not in your base. Buy Dock Path in the base first." (checked every
   2 s). The respawn skip also runs while Auto Spawn Boats is on. Boat + switch are saved in
-  `TycoonAutoSaved` (boat, autoBoat).
+  `TycoonAutoSaved` (boat, autoBoat). Resting Boat status while the boat exists:
+  "X spawned at the Dock".
+- Checked live 2026-12-29: Boat status row shows "Off" with the switch off, and
+  "Dock Path is not in your base. Buy Dock Path in the base first." with the switch on in a
+  base without Dock Path.
+
+## Auto Buy Dock (Auto Help tab, below Auto Spawn Boats)
+
+- Toggle "Auto Buy Dock" (saved `TycoonAutoSaved.autoDock`, `TycoonAutoUI.setAutoDock`). It is an
+  Auto Farm that buys only the boat dock buttons: it turns Auto Complete on, and
+  `pickButton` / `nextRetry` skip every button that is not a dock button.
+- Dock button test (`isDockButton`): name contains dock / ship / boat / naval / hovercraft /
+  submarine / harbor, and does not contain "giver" or "gunship".
+- In dock mode the "Done: base complete" block (and Auto Rebirth) is skipped, so the script
+  keeps earning Cash while no dock button is buyable. The Doing row shows
+  "Auto Buy Dock: earning cash for dock buttons". Turning Auto Complete off clears Auto Buy Dock.
+- Dock buttons only show up in UnpurchasedButtons when their dependencies are bought (Dock Path
+  needed about 130 other purchases in base Lima). So in a new base the switch earns Cash and
+  waits until a dock button appears; it does not buy the non-dock buttons that unlock them.
+- Checked live 2026-12-29 (client 17612, base Lima, Dock Path + ship loading bay + Naval Ships
+  + Ships Shipping Containers already bought): switch on with $1,060,063 Cash and 20 non-dock
+  Cash buttons from $100,000 (Airdrop Support, Bunker Camera System, ...) -> no button bought
+  for about 3 minutes, Doing row "Auto Buy Dock: earning cash for dock buttons". Switch off ->
+  normal buying at once (Medkit Giver, MP5 Giver, G3 Rifle Giver, VSS Vintorez Giver, ...).
 - Verified earlier in base Delta (client 24156): FireServer spawns/replaces the boat; respawn
   via Auto Respawn took ~0.5 s.
