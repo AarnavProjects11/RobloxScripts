@@ -219,6 +219,26 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   "Dock Path is not in your base. Buy Dock Path in the base first." with the switch on in a
   base without Dock Path.
 
+- 2026-12-29 (later fix, client 17612, base Lima): the server spawns the boat next to the
+  player when the player stands at the Dock. That boat vanishes when the player leaves it, so
+  the script spawned it again and again ("keeps teleporting the boat on the dock"). The game
+  also seats the owner in the new boat about 1.5-2 s after SpawnMount, wherever the player is.
+  `Humanoid.Jump = true` did not leave the seat in tests; `Humanoid.Sit = false` did, at once.
+  Teleporting a seated character drags the boat along (seat weld), so unseat first.
+  New flow: `spawnBoatNow` unseats (`Sit = false`), teleports the character to
+  `ty.Essentials.BaseSpawn + (0,4,0)` (fallback `Essentials.Part`, `MainPart`; about 215 studs
+  from the Dock), waits 0.6 s and fires SpawnMount -> boat appears in the water at
+  `Dock Path.Spawner.SpawnPoint` (-1097, 133, 4409) and stays there. `exitBoatToDock` waits for
+  the seat in the new boat, sets `Sit = false` (Jump as backup), then teleports the HRP to
+  `BoatSpawner + (0,4,0)` -> the character stands at (-1101, 149, 4384), 1.4 studs from the
+  BoatSpawner, not seated. A boat is spawned again only on: switch on, boat change, respawn, or
+  if the boat vanishes more than 10 s after the spawn (`boatSpawnedAt`).
+  Checked live: switch on -> one "[TycoonAuto] spawned boat Jetski" line, character on the dock,
+  boat in the water, Boat status "Jetski spawned at the Dock", no new spawn for 8 s. Health = 0
+  -> "Waiting for respawn..." -> respawn 0.8 s -> "Spawning Jetski..." -> new Jetski at 1.9 s ->
+  game seats the character at 3.5 s -> script puts it on the dock at 3.7 s -> stable 11 s+, one
+  spawn only.
+
 ## Auto Buy Dock (Auto Help tab, below Auto Spawn Boats)
 
 - Toggle "Auto Buy Dock" (saved `TycoonAutoSaved.autoDock`, `TycoonAutoUI.setAutoDock`). It is an
