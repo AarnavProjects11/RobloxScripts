@@ -158,30 +158,61 @@ Saved so a later session can continue without re-reversing.
   `TycoonAutoUI.setAutoRepair`). With the switch off no repair is tried and a broken box does
   not block the "Done: base complete" stop.
 
-## v2 - new panel with tabs (2026-12-28)
+## v2 - panel with tabs: WindUI (2026-12-29)
 
-`tycoon_autocomplete_v2.lua` is a copy of `tycoon_autocomplete.lua` with a new panel built
-with the x2zu Stellar UI library. The old script stays as it is; v2 is a separate file.
-Both use the same `TycoonAutoSaved` / `TycoonAutoStop` / `TycoonAutoUI` hooks, so loading
-one stops the other (v2 also removes the library ScreenGui left by an older run).
+`tycoon_autocomplete_v2.lua` is the copy of `tycoon_autocomplete.lua` that has the tab panel.
+The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAutoStop` /
+`TycoonAutoUI` hooks, so loading one stops the other.
 
-- The x2zu library link (`x2zu/OPEN-SOURCE-UI-ROBLOX/.../Tools/Framework.luau`) now returns
-  404. Copies of the library are in `WarTycoon/ui/Framework.luau` and
-  `WarTycoon/ui/Icon.lua`. The v2 script loads our copy first, then the public mirror
-  `MerrySubs4t/fetching/Tools/Framework.luau`, then the old x2zu link. Our Framework copy
-  loads the icon list from our repo first (then Dummyrme/Library, then an empty table).
-- Window: "War Tycoon Auto" (560 x 430, Dark theme, resizable, centre of the screen).
-  LeftControl hides and shows the window. The library's ScreenGui is named
-  "Dummy Kawaii" in CoreGui; `destroy()` destroys it.
-- Tab "Auto Farm": Toggles Auto Complete, Auto Rebirth, Auto Respawn, Auto Repair; Dropdown
-  Buy Method (Stand / Teleport / Walk); Slider Walk Speed (1..1000, Rounding 0); Labels
-  Status: Cash, Pending, Buttons, Doing (updated every 0.15 s, only when the text changes).
-- Tab "Auto Help": text rows that explain each switch, each status row and the panel.
-- Library quirks: Toggle fires its Callback 0.1 s after creation with the start value;
-  Toggle:SetValue(v) and Dropdown:SetValue(v) fire the Callback again; Label has SetDesc;
-  Dropdown shows "--" until SetValue; CloseUIButton must always be a table. A `syncing`
-  flag in the v2 setters stops the setter -> widget -> callback loop.
-- Checked live with Real MCP (client 24156): v2 loaded with no errors; tabs Auto Farm and
-  Auto Help are there; the dropdown showed the saved mode (Teleport) and the slider the
-  saved speed (36); setAutoRepair, setAutoRebirth, setWalkSpeed (77 -> humanoid 77, slider
-  77), setBuyMode (Walk <-> Teleport, dropdown text) and setRunning on/off all passed.
+- Panel library: WindUI (https://github.com/Footagesus/WindUI). Load URLs in the script:
+  `https://github.com/Footagesus/WindUI/releases/latest/download/main.lua`, then
+  `https://raw.githubusercontent.com/Footagesus/WindUI/refs/heads/main/dist/main.lua`
+  (about 1.35 MB; a body under 500000 bytes counts as a failed download).
+  The x2zu Stellar copies (`WarTycoon/ui/Framework.luau`, `Icon.lua`) are removed.
+- WindUI ScreenGuis live in `gethui() or CoreGui`: "WindUI", "WindUI/Notifications",
+  "WindUI/Dropdowns", "WindUI/Tooltips". The script destroys old ones at start and in
+  `destroy()`; `Window:Destroy()` is called too.
+- Window "War Tycoon Auto" (560x460, Dark theme, resizable, HideSearchBar, ToggleKey
+  LeftControl, OpenButton on). Tabs: "Auto Farm", "Auto Help".
+- Tab "Auto Farm": Toggles Auto Complete / Auto Rebirth / Auto Respawn / Auto Repair; Dropdown
+  Buy Method (Stand / Teleport / Walk; Value = index 1..3); Slider Walk Speed (1..1000, Step 1,
+  Value = {Min, Max, Default}); Paragraph rows Status: Cash, Pending, Buttons, Doing.
+- Tab "Auto Help": Toggle "Auto Spawn Boats"; Dropdown "Boat" (Values = 13 boats of
+  MountSpawnerContent.Ship, ordered by LayoutOrder; Value = index); Paragraph "Boat status";
+  then the help rows (How to use, Status rows, Panel).
+- WindUI API used: `CreateWindow{...}`, `Window:Tab{Title, Icon}`, `Tab:Section{Title}`,
+  `:Toggle{Title, Desc, Value, Callback}` + `:Set(bool)`, `:Slider{...}` + `:Set(v)`,
+  `:Dropdown{Title, Desc, Values, Value, Callback}` + `:Select(str)`,
+  `:Paragraph{Title, Desc}` + `:SetDesc(str)`, `WindUI:Notify{...}`.
+- Checked live (client 24156, 2026-12-28): v2 WindUI loaded with no errors; WindUI ScreenGui
+  + 1082 descendants; the texts show both tabs, all controls and live status (Cash $216,054,
+  Pending $77,790, "0 buyable now / 36 left", Doing Idle); dropdown "Teleport", slider "36",
+  boat "Jetski". Toggle, dropdown and slider callbacks work (saved table changed in client
+  10484 after clicks).
+
+## Auto Spawn Boats (Auto Help tab)
+
+- The base Dock object is `ty.PurchasedObjects["Dock Path"]`; its `Spawner` folder holds
+  `BoatSpawner` (Part) with a ProximityPrompt `ShipSpawner` ("Ships" / "Spawn") that opens the
+  game's MountSpawner UI (do not fire it: it blocks controls).
+- The Spawn button fires `ReplicatedStorage.Packages.Knit.Services.MountService.RE.SpawnMount`
+  with the boat name. Result: a model named after the boat in
+  `Workspace["Game Systems"]["Boat Workspace"]`, attribute `Owner` = player name (it replaces
+  the player's older boat). About 0.5 s; works from 400 studs away (no distance check).
+- In the server of client 24156 MountService.RF had `PlayerOwnsMount` ("Owned" / "Purchase")
+  and `HasEnoughParts` (bool). In the server of client 10484 (2026-12-29) the RF folder had
+  other names and neither of these, so the script treats a missing remote as allowed.
+- Boats: `ReplicatedStorage.Configurations.Content.MountSpawnerContent.Ship` (13 Configurations
+  with LayoutOrder attr). Jetski owned; Barracuda "Purchase" ($100,000).
+- The base MUST have Dock Path. Checked live in client 10484 (base Bravo, a new base after a
+  Rebirth: PurchasedObjects 46 items, no Dock Path): `SpawnMount:FireServer("Jetski")` did
+  nothing (Boat Workspace stayed empty, no error). Dock Path was not in UnpurchasedButtons
+  yet, so the script can only wait and show the reason.
+- Script flow (own loop, every 0.15 s): switch on / boat changed / new living character after
+  a respawn -> teleport HRP to BoatSpawner + (0,4,0), fire SpawnMount, wait up to 2.5 s for a
+  new model; success -> "Boat: X spawned", failure -> retry in 30 s. Missing Dock Path ->
+  Boat status "Dock Path is not in your base. Buy Dock Path in the base first." (checked every
+  2 s). The respawn skip also runs while Auto Spawn Boats is on. Boat + switch are saved in
+  `TycoonAutoSaved` (boat, autoBoat).
+- Verified earlier in base Delta (client 24156): FireServer spawns/replaces the boat; respawn
+  via Auto Respawn took ~0.5 s.
