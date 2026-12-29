@@ -1822,7 +1822,7 @@ help:Section({ Title = "How to use" })
 
 help:Paragraph({
 	Title = "Auto Spawn Boats",
-	Desc = "Turn it on and pick a Boat. The script teleports to the Dock boat spawner and spawns that boat. After death it respawns, teleports back and spawns the boat again. Pick a boat you own. Your base must have Dock Path. A new base after a Rebirth has no Dock Path until the button is bought.",
+	Desc = "Turn it on and pick a Boat. The script teleports to the Dock boat spawner and spawns that boat. Then it jumps out of the boat and stands on the dock. After death it respawns, teleports back and spawns the boat again. Pick a boat you own. Your base must have Dock Path. A new base after a Rebirth has no Dock Path until the button is bought.",
 })
 help:Paragraph({
 	Title = "Auto Buy Dock",
@@ -2347,6 +2347,7 @@ local BOAT_TELEPORT_OFFSET = Vector3.new(0, 4, 0)
 local BOAT_RETRY_SECONDS = 30
 local boatLastChar = lp.Character
 local boatLastError = nil
+local boatSpawnedAt = 0
 
 -- The BoatSpawner part of our base (nil until Dock Path is bought; after a Rebirth it is gone
 -- until Dock Path is bought again).
@@ -2448,21 +2449,47 @@ local function boatSpawnAllowed(name)
 	return true
 end
 
--- Teleport to the boat spawner and fire SpawnMount. True when a new boat model appears.
+-- A spot far from the Dock to fire SpawnMount from: the base spawn point. The server puts
+-- the boat next to the player when the player stands at the Dock, and that boat vanishes after
+-- the player jumps out. Fired from the base, the boat spawns in the water at the dock's
+-- SpawnPoint and stays there.
+local function boatFireSpot(ty)
+	local ess = ty:FindFirstChild("Essentials")
+	for _, name in ipairs({ "BaseSpawn", "Part" }) do
+		local spot = ess and ess:FindFirstChild(name)
+		if spot and spot:IsA("BasePart") then
+			return spot.Position + Vector3.new(0, 4, 0)
+		end
+	end
+	local main = ty:FindFirstChild("MainPart")
+	if main and main:IsA("BasePart") then
+		return main.Position + Vector3.new(0, 4, 0)
+	end
+	return nil
+end
+
+-- Teleport to the fire spot, fire SpawnMount and wait for the new boat model. True when it appears.
 local function spawnBoatNow(ty, name)
 	local part = boatSpawnerOf(ty)
 	if not part then
 		return false, "no boat spawner"
 	end
-	local char, hrp = getChar()
+	local char, hrp, hum = getChar()
 	if not char or not hrp then
 		return false, "no character"
 	end
-	local spot = part.Position + BOAT_TELEPORT_OFFSET
+	-- Leave an old seat first: a seated character drags the old boat along when it teleports.
+	if hum and hum.SeatPart then
+		pcall(function()
+			hum.Sit = false
+		end)
+		task.wait(0.2)
+	end
+	local spot = boatFireSpot(ty) or (part.Position + BOAT_TELEPORT_OFFSET)
 	if (hrp.Position - spot).Magnitude > 6 then
 		hrp.AssemblyLinearVelocity = Vector3.zero
 		hrp.CFrame = CFrame.new(spot)
-		task.wait(0.3)
+		task.wait(0.6)
 	end
 	local ev = spawnMountEvent()
 	if not ev then
@@ -2481,6 +2508,75 @@ local function spawnBoatNow(ty, name)
 		end
 	end
 	return false, "boat did not appear"
+end
+
+-- The game puts the owner into the new boat about 1.5 s after the spawn. Leave the seat
+-- (Humanoid.Sit = false gets the character out; Jump is only a backup) and stand the
+-- character on the dock land next to the spawner, so the player waits on land and the boat
+-- stays in the water.
+local function leaveSeat(hum)
+	pcall(function()
+		hum.Sit = false
+	end)
+	pcall(function()
+		hum.Jump = true
+	end)
+end
+
+local function exitBoatToDock(ty, name)
+	local part = boatSpawnerOf(ty)
+	if not part then
+		return
+	end
+	local spot = part.Position + BOAT_TELEPORT_OFFSET
+	-- Wait until the character sits in the new boat (or the wait runs out).
+	local t0 = os.clock()
+	while os.clock() - t0 < 6 do
+		local char, _, hum = getChar()
+		if not char then
+			return
+		end
+		local boat = findOurBoat(name)
+		local seat = hum.SeatPart
+		if boat and seat and seat:IsDescendantOf(boat) then
+			break
+		end
+		task.wait(0.1)
+	end
+	-- Out of the seat, back on the dock land. Repeat if the character sits down again.
+	for _ = 1, 3 do
+		local char, hrp, hum = getChar()
+		if not char then
+			return
+		end
+		if hum.SeatPart then
+			for _ = 1, 10 do
+				leaveSeat(hum)
+				task.wait(0.08)
+				char, hrp, hum = getChar()
+				if not hum or not hum.SeatPart then
+					break
+				end
+			end
+		end
+		char, hrp, hum = getChar()
+		if not char or not hrp or not hum then
+			return
+		end
+		if hum.SeatPart then
+			task.wait(0.2)
+		else
+			if (hrp.Position - spot).Magnitude > 3 then
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.CFrame = CFrame.new(spot)
+			end
+			task.wait(0.4)
+			_, _, hum = getChar()
+			if hum and not hum.SeatPart then
+				return
+			end
+		end
+	end
 end
 
 -- One step of Auto Spawn Boats, called from its own loop.
@@ -2514,9 +2610,18 @@ local function boatTick()
 		return
 	end
 	local name = State.boat
-	if not boatNeed and findOurBoat(name) then
-		State.boatStatus = name .. " spawned at the Dock"
-		return
+	if not boatNeed then
+		if findOurBoat(name) then
+			State.boatStatus = name .. " spawned at the Dock"
+			return
+		elseif os.clock() - boatSpawnedAt > 10 then
+			-- The boat was removed later: spawn it again.
+			boatNeed = true
+		else
+			-- Right after the spawn: do not spawn it again in a loop. Toggle the switch to retry.
+			State.boatStatus = name .. " is gone. Turn Auto Spawn Boats off and on to spawn it again."
+			return
+		end
 	end
 	if State.rebirthing then
 		State.boatStatus = "Waiting for Rebirth..."
@@ -2565,6 +2670,8 @@ local function boatTick()
 			State.action = "Boat: " .. name .. " spawned"
 		end
 		print("[TycoonAuto] spawned boat " .. name)
+		boatSpawnedAt = os.clock()
+		exitBoatToDock(ty, name)
 	else
 		boatNeed = true
 		boatRetryAt = os.clock() + BOAT_RETRY_SECONDS
