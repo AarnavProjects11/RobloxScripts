@@ -28,7 +28,9 @@
   a ShipSpawner prompt. The Spawn button of that UI fires MountService RE.SpawnMount(boatName);
   the boat appears in Workspace["Game Systems"]["Boat Workspace"] (Owner attribute = player).
   The script teleports to the BoatSpawner part and fires SpawnMount; after a respawn it does it
-  again. Boats: MountSpawnerContent.Ship (13 boats: Barracuda, Jetski, ...).
+  again. Boats: MountSpawnerContent.Ship (13 boats: Barracuda, Jetski, ...). The base must have
+  Dock Path: without it the server ignores SpawnMount (checked live). A new base after a Rebirth
+  has no Dock Path until the button is bought, so the panel shows "Dock Path is not in your base".
 ]]
 
 local Players = game:GetService("Players")
@@ -101,6 +103,7 @@ local State = {
 	autoRespawn = saved.autoRespawn ~= false, -- respawn right after death (skip the kill cam)
 	autoRepair = saved.autoRepair ~= false, -- repair broken base generators (ElectricalBoxes)
 	autoBoat = saved.autoBoat == true, -- spawn the chosen boat at the Dock boat spawner (Auto Help tab)
+	boatStatus = "Off", -- Auto Help tab: what Auto Spawn Boats is doing (or why it waits)
 	boat = (type(saved.boat) == "string" and saved.boat ~= "") and saved.boat or "Jetski", -- boat for Auto Spawn Boats
 	rebirthing = false, -- a RequestRebirth call is in progress
 	action = "Idle",
@@ -1505,7 +1508,7 @@ State.boat = pickBoat()
 local toggleComplete, toggleRebirth, toggleRespawn, toggleRepair
 local buyDropdown, speedSlider
 local cashPara, pendingPara, buttonsPara, doingPara
-local toggleBoat, boatDropdown
+local toggleBoat, boatDropdown, boatStatusPara
 local currentBoat = State.boat
 
 -- Setters: change State, save the choice, and move the matching widget.
@@ -1754,11 +1757,13 @@ boatDropdown = help:Dropdown({
 	end,
 })
 
+boatStatusPara = help:Paragraph({ Title = "Boat status", Desc = "Off" })
+
 help:Section({ Title = "How to use" })
 
 help:Paragraph({
 	Title = "Auto Spawn Boats",
-	Desc = "Turn it on and pick a Boat. The script teleports to the Dock boat spawner and spawns that boat. After death it respawns, teleports back and spawns the boat again. Pick a boat you own.",
+	Desc = "Turn it on and pick a Boat. The script teleports to the Dock boat spawner and spawns that boat. After death it respawns, teleports back and spawns the boat again. Pick a boat you own. Your base must have Dock Path. A new base after a Rebirth has no Dock Path until the button is bought.",
 })
 help:Paragraph({
 	Title = "1. Auto Complete",
@@ -1814,7 +1819,7 @@ help:Paragraph({
 ---------------------------------------------------------------------------
 
 local lastRefresh = 0
-local lastCash, lastPending, lastButtons, lastDoing = "", "", "", ""
+local lastCash, lastPending, lastButtons, lastDoing, lastBoatStatus = "", "", "", "", "Off"
 conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 	local now = os.clock()
 	if now - lastRefresh < 0.15 then
@@ -1851,6 +1856,10 @@ conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 	if State.action ~= lastDoing then
 		lastDoing = State.action
 		doingPara:SetDesc(State.action)
+	end
+	if State.boatStatus ~= lastBoatStatus then
+		lastBoatStatus = State.boatStatus
+		boatStatusPara:SetDesc(State.boatStatus)
 	end
 end)
 
@@ -2393,6 +2402,7 @@ local function boatTick()
 	if not State.autoBoat then
 		boatNeed = false
 		boatLastChar = lp.Character
+		State.boatStatus = "Off"
 		if not State.running and string.sub(State.action, 1, 5) == "Boat:" then
 			State.action = "Idle"
 		end
@@ -2409,30 +2419,43 @@ local function boatTick()
 		end
 	end
 	if not char then
+		State.boatStatus = "Waiting for character..."
 		return
 	end
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	if not hum or hum.Health <= 0 then
+		State.boatStatus = "Waiting for respawn..."
 		return
 	end
 	local name = State.boat
 	if not boatNeed and findOurBoat(name) then
+		State.boatStatus = name .. " is in the water"
 		return
 	end
-	if os.clock() < boatRetryAt or State.rebirthing then
+	if State.rebirthing then
+		State.boatStatus = "Waiting for Rebirth..."
+		return
+	end
+	if os.clock() < boatRetryAt then
 		return
 	end
 	local ty = getTycoon()
 	if not ty or not boatSpawnerOf(ty) then
-		-- Dock Path is not bought yet (or the base is reset after a Rebirth): check again soon.
+		-- Dock Path is a base purchase. Without it the server ignores SpawnMount, and a new base
+		-- after a Rebirth has no Dock Path until the button is bought.
 		boatNeed = true
 		boatRetryAt = os.clock() + 2
+		State.boatStatus = "Dock Path is not in your base. Buy Dock Path in the base first."
+		if not State.running then
+			State.action = "Boat: buy Dock Path first"
+		end
 		return
 	end
 	local allowed, why = boatSpawnAllowed(name)
 	if not allowed then
 		boatNeed = false
 		boatRetryAt = os.clock() + BOAT_RETRY_SECONDS
+		State.boatStatus = name .. ": " .. tostring(why) .. ". Pick a boat you own."
 		if not State.running then
 			State.action = "Boat: " .. name .. " (" .. tostring(why) .. ")"
 		end
@@ -2442,6 +2465,7 @@ local function boatTick()
 		end
 		return
 	end
+	State.boatStatus = "Spawning " .. name .. "..."
 	if not State.running then
 		State.action = "Spawning boat: " .. name
 	end
@@ -2450,6 +2474,7 @@ local function boatTick()
 		boatNeed = false
 		boatRetryAt = 0
 		boatLastError = nil
+		State.boatStatus = name .. " spawned at the Dock"
 		if not State.running then
 			State.action = "Boat: " .. name .. " spawned"
 		end
@@ -2457,6 +2482,7 @@ local function boatTick()
 	else
 		boatNeed = true
 		boatRetryAt = os.clock() + BOAT_RETRY_SECONDS
+		State.boatStatus = name .. " did not appear (" .. tostring(err) .. "). Retry in " .. BOAT_RETRY_SECONDS .. " s."
 		if not State.running then
 			State.action = "Boat: " .. name .. " not spawned (" .. tostring(err) .. ")"
 		end
