@@ -230,9 +230,9 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   from the Dock), waits 0.6 s and fires SpawnMount -> boat appears in the water at
   `Dock Path.Spawner.SpawnPoint` (-1097, 133, 4409) and stays there. `exitBoatToDock` waits for
   the seat in the new boat, sets `Sit = false` (Jump as backup), then teleports the HRP to
-  `BoatSpawner + (0,4,0)` -> the character stands at (-1101, 149, 4384), 1.4 studs from the
-  BoatSpawner, not seated. A boat is spawned again only on: switch on, boat change, respawn, or
-  if the boat vanishes more than 10 s after the spawn (`boatSpawnedAt`).
+  `BoatSpawner + (0,4,0)` -> the character stands at (-1101, 149, 4384), 1.4 studs from   the BoatSpawner, not seated. A boat is spawned again on: switch on, boat change, respawn,
+  or when the boat is destroyed (see "Boat respawn on destroy" below; the old 10 s wait and
+  the "X is gone" block are removed).
   Checked live: switch on -> one "[TycoonAuto] spawned boat Jetski" line, character on the dock,
   boat in the water, Boat status "Jetski spawned at the Dock", no new spawn for 8 s. Health = 0
   -> "Waiting for respawn..." -> respawn 0.8 s -> "Spawning Jetski..." -> new Jetski at 1.9 s ->
@@ -318,12 +318,12 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
 
 - Toggle "Keep Sitting in the Boat" (saved `TycoonAutoSaved.sitInBoat`, default ON,
   `TycoonAutoUI.setSitInBoat`).
-- ON: after Auto Spawn Boats spawns the boat, the script does NOT call `exitBoatToDock`. It
-  waits up to 6 s for the game to seat the character in the new boat (`Humanoid.SeatPart` is
-  inside the new boat model), prints `[TycoonAuto] sitting in X` and keeps the character in
-  the seat. Boat status shows "Sitting in X at the Dock" while seated (checked every 0.15 s in
-  the resting branch of `boatTick`). Turning the toggle on while Auto Spawn Boats is on sets
-  `boatNeed = true`, so the boat is spawned again and the character gets seated.
+- ON: after Auto Spawn Boats spawns the boat, the script does NOT call `exitBoatToDock`. The
+  resting branch of `boatTick` checks every 0.15 s whether `Humanoid.SeatPart` is inside our
+  boat: then Boat status is "Sitting in X at the Dock" and `[TycoonAuto] sitting in X` is
+  printed once per spawn (`boatSitPrinted`). The character stays in the seat. Turning the
+  toggle on while Auto Spawn Boats is on sets `boatNeed = true`, so the boat is spawned again
+  and the character gets seated.
 - OFF: old flow, `exitBoatToDock` jumps out (Humanoid.Sit = false) and stands the character on
   the dock land; Boat status "X spawned at the Dock".
 - `spawnBoatNow` still leaves an old seat before it teleports to the base spawn point
@@ -336,3 +336,31 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   status "Jetski spawned at the Dock", boat stayed in the water 11 s+. Auto Complete was on
   during the test (the farm paused while Auto Spawn Boats was on, as before). Saved state
   restored: autoBoat off, sitInBoat default ON.
+
+## Boat respawn on destroy (Auto Spawn Boats)
+
+- 2026-12-30: the boat is now respawned as soon as it is destroyed, dead or alive.
+  - `watchBoat(boat)`: after a successful spawn the script connects `boat.Destroying` and
+    `boat.AncestryChanged` (parent nil) on the new boat model. Either signal sets
+    `boatNeed = true` at once. The own loop (every 0.15 s) also sees a missing boat
+    (`findOurBoat(name) == nil`) in its resting branch and sets `boatNeed = true` -> status
+    "X was destroyed. Spawning it again...".
+  - The old 10 s wait (`boatSpawnedAt`) and the "X is gone. Turn Auto Spawn Boats off and on"
+    block are removed. The old dead gate ("Waiting for respawn...") is removed too: `boatTick`
+    and `spawnBoatNow` run while the character is dead or missing. Without a living character
+    `spawnBoatNow` skips the unseat/teleport and fires SpawnMount from where it is (the remote
+    has no distance check).
+  - `BOAT_RESPAWN_MIN = 1` s is the shortest gap between two spawns (no hot loop if the boat
+    vanishes at once). Failed spawn retry `BOAT_RETRY_SECONDS` 30 -> 5 s.
+  - Keep Sitting in the Boat: the seat wait moved out of the spawn branch into the resting
+    branch of `boatTick`, so the spawn branch no longer blocks and a destroyed boat is seen at
+    once. `exitBoatToDock` (toggle off) returns at once if the boat disappears during its
+    seat wait.
+- Checked live 2026-12-30 (client 7032, base Alpha, Keep Sitting on):
+  - Boat destroyed while seated and alive: `boat:Destroy()` -> new Jetski 0.95 s later, seated
+    by the game at 2.74 s, status "Sitting in Jetski at the Dock".
+  - Boat destroyed while the player is dead (Auto Respawn off, Health = 0 at the same time):
+    new boat at 0.45 s while the character was still dead, game respawn at 0.57 s, seated
+    again at 2.79 s, status "Sitting in Jetski at the Dock".
+  - Note: with Auto Spawn Boats on, the kill-cam skip still runs (`State.autoBoat`), so the
+    dead window is short; the boat still spawned inside it.
