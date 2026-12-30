@@ -112,6 +112,10 @@ local State = {
 	autoResetDowned = saved.autoResetDowned ~= false, -- Auto Help tab: reset the character at once when downed
 	autoKillHelp = saved.autoKillHelp == true, -- Auto Boat Help tab: after respawn, teleport far from the base and out of the shield
 	killHelpStatus = "Off", -- Auto Boat Help tab: what Auto Kill Help is doing
+	autoCollect = saved.autoCollect == true, -- Misc tab: teleport to every Cosmic Fragment and pick it up
+	collectStatus = "Off", -- Misc tab: what Auto Collect is doing
+	espFragments = saved.espFragments == true, -- Misc tab: highlight the Cosmic Fragments
+	espStatus = "Off", -- Misc tab: what the ESP is doing
 	rebirthing = false, -- a RequestRebirth call is in progress
 	action = "Idle",
 	destroyed = false,
@@ -1537,6 +1541,7 @@ local cashPara, pendingPara, buttonsPara, doingPara
 local toggleBoat, toggleSit, toggleDock, boatDropdown, boatStatusPara
 local toggleShield, shieldStatusPara, toggleResetDowned
 local toggleKillHelp, killHelpStatusPara
+local toggleCollect, collectStatusPara, toggleEsp, espStatusPara
 local currentBoat = State.boat
 
 -- Setters: change State, save the choice, and move the matching widget.
@@ -1688,6 +1693,37 @@ local function setKillHelp(on)
 	if toggleKillHelp and not syncing then
 		syncing = true
 		pcall(toggleKillHelp.Set, toggleKillHelp, on)
+		syncing = false
+	end
+end
+
+-- Auto Collect (Misc tab): teleport to each Cosmic Fragment and pick it up. The collect
+-- logic is below (collectTick).
+local function setAutoCollect(on)
+	on = on and true or false
+	State.autoCollect = on
+	saved.autoCollect = on
+	if not on then
+		State.collectStatus = "Off"
+	end
+	if toggleCollect and not syncing then
+		syncing = true
+		pcall(toggleCollect.Set, toggleCollect, on)
+		syncing = false
+	end
+end
+
+-- ESP (Misc tab): highlight the Cosmic Fragments (espTick, beside collectTick).
+local function setEspFragments(on)
+	on = on and true or false
+	State.espFragments = on
+	saved.espFragments = on
+	if not on then
+		State.espStatus = "Off"
+	end
+	if toggleEsp and not syncing then
+		syncing = true
+		pcall(toggleEsp.Set, toggleEsp, on)
 		syncing = false
 	end
 end
@@ -1943,6 +1979,40 @@ toggleKillHelp = help:Toggle({
 
 killHelpStatusPara = help:Paragraph({ Title = "Kill help status", Desc = "Off" })
 
+---------------------------------------------------------------------------
+-- Tab: Misc
+---------------------------------------------------------------------------
+
+local misc = Window:Tab({ Title = "Misc", Icon = "wrench" })
+
+misc:Section({ Title = "Misc" })
+
+toggleCollect = misc:Toggle({
+	Title = "Auto Collect",
+	Desc = "Teleport to every Cosmic Fragment around the map and pick it up, for the Collect 15 Cosmic Fragments task and Research Points. Auto Farm pauses while it is on",
+	Value = State.autoCollect,
+	Callback = function(v)
+		if not syncing then
+			setAutoCollect(v)
+		end
+	end,
+})
+
+collectStatusPara = misc:Paragraph({ Title = "Collect status", Desc = "Off" })
+
+toggleEsp = misc:Toggle({
+	Title = "ESP",
+	Desc = "Highlight the Cosmic Fragments around the map, also through walls",
+	Value = State.espFragments,
+	Callback = function(v)
+		if not syncing then
+			setEspFragments(v)
+		end
+	end,
+})
+
+espStatusPara = misc:Paragraph({ Title = "ESP status", Desc = "Off" })
+
 
 ---------------------------------------------------------------------------
 -- Live status
@@ -1951,6 +2021,7 @@ killHelpStatusPara = help:Paragraph({ Title = "Kill help status", Desc = "Off" }
 local lastRefresh = 0
 local lastCash, lastPending, lastButtons, lastDoing, lastBoatStatus, lastShieldStatus = "", "", "", "", "Off", "Off"
 local lastKillHelpStatus = "Off"
+local lastCollectStatus, lastEspStatus = "Off", "Off"
 conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 	local now = os.clock()
 	if now - lastRefresh < 0.15 then
@@ -2000,6 +2071,14 @@ conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 		lastKillHelpStatus = State.killHelpStatus
 		killHelpStatusPara:SetDesc(State.killHelpStatus)
 	end
+	if State.collectStatus ~= lastCollectStatus then
+		lastCollectStatus = State.collectStatus
+		collectStatusPara:SetDesc(State.collectStatus)
+	end
+	if State.espStatus ~= lastEspStatus then
+		lastEspStatus = State.espStatus
+		espStatusPara:SetDesc(State.espStatus)
+	end
 end)
 
 local function destroy()
@@ -2036,6 +2115,8 @@ getgenv().TycoonAutoUI = {
 	setShieldOff = setShieldOff,
 	setAutoResetDowned = setAutoResetDowned,
 	setKillHelp = setKillHelp,
+	setAutoCollect = setAutoCollect,
+	setEspFragments = setEspFragments,
 	setBoat = setBoat,
 	state = State,
 }
@@ -2588,6 +2669,188 @@ local function killHelpTick()
 end
 
 ---------------------------------------------------------------------------
+-- Auto Collect and ESP for Cosmic Fragments (Misc tab)
+---------------------------------------------------------------------------
+
+-- Cosmic Fragments: models named CosmicFragment_* in Workspace["Game Systems"]
+-- ["Collectibles Workspace"].CosmicFragment (30 of them on this map: models with attributes
+-- Disabled and Claimed). Each model has a PromptPart with a ProximityPrompt ("Pick Up", hold
+-- 5 s, max distance 10; config ReplicatedStorage.Shared.Data.Collectibles.CosmicFragment,
+-- Consumable = true). The pickup is server side: the client CollectibleController connects
+-- PromptButtonHoldBegan/Ended for the animation, its Triggered handler is empty.
+-- fireproximityprompt(prompt) is enough: the server sets Claimed = true and Disabled = true
+-- in about 0.3 s, then removes the model after the 2.4 s slam animation (checked live).
+-- Each pickup gives 500-700 Research Points (Research.Rewards.ClaimCosmicFragment) and counts
+-- for the "Collect 15 Cosmic Fragments around the map" task.
+-- Auto Collect: own loop. While the toggle is on, the character is teleported next to each
+-- fragment that is not Claimed/Disabled (nearest first) and the prompt is fired, then the
+-- next one. The Auto Farm cycle pauses while it is on (main loop). When no fragment is left
+-- the script waits for new ones (the game adds the models to the folder itself).
+-- ESP: one Highlight (blue, AlwaysOnTop, so it shows through walls) on every fragment model;
+-- the highlights follow the folder (new fragments get one, removed ones lose theirs) and all
+-- are destroyed when the toggle is off or the script is destroyed.
+local COSMIC_FOLDER = { "Game Systems", "Collectibles Workspace", "CosmicFragment" }
+local COLLECT_AFTER_TP = 0.15 -- seconds to wait after the teleport before firing the prompt
+local COLLECT_CONFIRM = 0.6 -- seconds to wait for Claimed/Disabled after firing the prompt
+local COLLECT_RETRY = 2 -- seconds before a fragment that did not claim is tried again
+local collectRetryAt = {} -- fragment model -> os.clock() of the next try
+local espHighlights = {} -- fragment model -> Highlight
+
+local function cosmicFolder()
+	local node = workspace
+	for _, name in ipairs(COSMIC_FOLDER) do
+		node = node and node:FindFirstChild(name)
+	end
+	return node
+end
+
+-- Fragments that can still be picked up, nearest to the character first.
+local function cosmicFragments(origin)
+	local folder = cosmicFolder()
+	local list = {}
+	if not folder then
+		return list
+	end
+	for _, model in ipairs(folder:GetChildren()) do
+		if model:IsA("Model") and model:GetAttribute("Claimed") ~= true and model:GetAttribute("Disabled") ~= true then
+			local promptPart = model:FindFirstChild("PromptPart")
+			local prompt = promptPart and promptPart:FindFirstChildOfClass("ProximityPrompt")
+			if prompt and promptPart then
+				local pos = promptPart.Position
+				list[#list + 1] = { model = model, pos = pos, dist = origin and (pos - origin).Magnitude or 0 }
+			end
+		end
+	end
+	if origin then
+		table.sort(list, function(a, b)
+			return a.dist < b.dist
+		end)
+	end
+	return list
+end
+
+local function collectTick()
+	if not State.autoCollect then
+		State.collectStatus = "Off"
+		return
+	end
+	local char, hrp, hum = getChar()
+	if not char then
+		State.collectStatus = "Waiting for respawn..."
+		return
+	end
+	if type(fireproximityprompt) ~= "function" then
+		State.collectStatus = "fireproximityprompt is not available in this executor."
+		return
+	end
+	local list = cosmicFragments(hrp.Position)
+	if #list == 0 then
+		State.collectStatus = "No Cosmic Fragments left. Waiting for new ones..."
+		if State.running then
+			State.action = "Auto Collect: waiting for fragments"
+		end
+		return
+	end
+	local now = os.clock()
+	local target = nil
+	for _, f in ipairs(list) do
+		if (collectRetryAt[f.model] or 0) <= now then
+			target = f
+			break
+		end
+	end
+	if not target then
+		State.collectStatus = string.format("%d Cosmic Fragments left. Retrying...", #list)
+		return
+	end
+	-- Go next to the fragment and fire its Pick Up prompt.
+	if hum.SeatPart then
+		hum.Sit = false
+	end
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.CFrame = CFrame.new(target.pos + Vector3.new(0, 2.5, 2.5))
+	State.collectStatus = string.format("Collecting %s (%d left)...", target.model.Name, #list)
+	if State.running then
+		State.action = "Auto Collect: " .. target.model.Name
+	end
+	task.wait(COLLECT_AFTER_TP)
+	local promptPart = target.model:FindFirstChild("PromptPart")
+	local prompt = promptPart and promptPart:FindFirstChildOfClass("ProximityPrompt")
+	local fired = false
+	if target.model.Parent and target.model:GetAttribute("Claimed") ~= true and target.model:GetAttribute("Disabled") ~= true and prompt then
+		fired = pcall(fireproximityprompt, prompt)
+	end
+	local claimed = false
+	local t0 = os.clock()
+	while fired and os.clock() - t0 < COLLECT_CONFIRM do
+		task.wait(0.05)
+		if target.model.Parent == nil or target.model:GetAttribute("Claimed") == true or target.model:GetAttribute("Disabled") == true then
+			claimed = true
+			break
+		end
+	end
+	if claimed then
+		collectRetryAt[target.model] = nil
+		State.collectStatus = string.format("Collected %s (%d left)", target.model.Name, math.max(#list - 1, 0))
+		print("[TycoonAuto] collected " .. target.model.Name)
+	else
+		collectRetryAt[target.model] = os.clock() + COLLECT_RETRY
+		State.collectStatus = string.format("%s: pickup failed. Retry in %d s.", target.model.Name, COLLECT_RETRY)
+	end
+end
+
+local function espTick()
+	if not State.espFragments then
+		if next(espHighlights) ~= nil then
+			for _, hl in pairs(espHighlights) do
+				pcall(function()
+					hl:Destroy()
+				end)
+			end
+			table.clear(espHighlights)
+		end
+		State.espStatus = "Off"
+		return
+	end
+	local folder = cosmicFolder()
+	local alive, count = {}, 0
+	if folder then
+		for _, model in ipairs(folder:GetChildren()) do
+			if model:IsA("Model") and model:GetAttribute("Disabled") ~= true then
+				local hl = espHighlights[model]
+				if hl and hl.Parent ~= model then
+					hl = nil
+					espHighlights[model] = nil
+				end
+				if not hl then
+					hl = Instance.new("Highlight")
+					hl.Name = "TycoonAutoESP"
+					hl.FillColor = Color3.fromRGB(0, 110, 255)
+					hl.OutlineColor = Color3.fromRGB(120, 200, 255)
+					hl.FillTransparency = 0.45
+					hl.OutlineTransparency = 0
+					hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+					hl.Adornee = model
+					hl.Parent = model
+					espHighlights[model] = hl
+				end
+				alive[model] = true
+				count = count + 1
+			end
+		end
+	end
+	for model, hl in pairs(espHighlights) do
+		if not alive[model] then
+			pcall(function()
+				hl:Destroy()
+			end)
+			espHighlights[model] = nil
+		end
+	end
+	State.espStatus = string.format("%d Cosmic Fragments highlighted", count)
+end
+
+---------------------------------------------------------------------------
 -- Auto Spawn Boats (Auto Help tab)
 ---------------------------------------------------------------------------
 
@@ -3095,9 +3358,9 @@ end
 local function main()
 	State.lastBuyAt = os.clock()
 	while not State.destroyed do
-		-- Auto Spawn Boats holds the character at the Dock and Auto Kill Help holds it far from
-		-- the base, so the Auto Farm cycle waits.
-		if not State.running or State.autoBoat or State.autoKillHelp then
+		-- Auto Spawn Boats holds the character at the Dock, Auto Kill Help holds it far from the
+		-- base and Auto Collect moves it from fragment to fragment, so the Auto Farm cycle waits.
+		if not State.running or State.autoBoat or State.autoKillHelp or State.autoCollect then
 			task.wait(0.15)
 		else
 			local ok, err = pcall(cycle)
@@ -3138,6 +3401,22 @@ task.spawn(function()
 		pcall(shieldTick)
 		task.wait(0.3)
 	end
+end)
+
+-- Auto Collect and ESP (Misc tab) have their own loop too. The ESP highlights are removed
+-- when the loop ends (script destroyed).
+task.spawn(function()
+	while not State.destroyed do
+		pcall(collectTick)
+		pcall(espTick)
+		task.wait(0.2)
+	end
+	for _, hl in pairs(espHighlights) do
+		pcall(function()
+			hl:Destroy()
+		end)
+	end
+	table.clear(espHighlights)
 end)
 
 print("[TycoonAuto] GUI loaded")
