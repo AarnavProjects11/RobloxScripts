@@ -108,6 +108,7 @@ local State = {
 	boat = (type(saved.boat) == "string" and saved.boat ~= "") and saved.boat or "Jetski", -- boat for Auto Spawn Boats
 	shieldOff = saved.shieldOff ~= false, -- Auto Help tab: turn the base shield off while Auto Spawn Boats or Auto Buy Dock is on
 	shieldStatus = "Off", -- Auto Help tab: what the shield toggle is doing (or why it waits)
+	autoResetDowned = saved.autoResetDowned ~= false, -- Auto Help tab: reset the character at once when downed
 	rebirthing = false, -- a RequestRebirth call is in progress
 	action = "Idle",
 	destroyed = false,
@@ -1531,7 +1532,7 @@ local toggleComplete, toggleRebirth, toggleRespawn, toggleRepair
 local buyDropdown, speedSlider
 local cashPara, pendingPara, buttonsPara, doingPara
 local toggleBoat, toggleDock, boatDropdown, boatStatusPara
-local toggleShield, shieldStatusPara
+local toggleShield, shieldStatusPara, toggleResetDowned
 local currentBoat = State.boat
 
 -- Setters: change State, save the choice, and move the matching widget.
@@ -1634,6 +1635,20 @@ local function setAutoDock(on)
 		State.action = "Auto Buy Dock: looking for boat dock buttons"
 	elseif State.running then
 		State.action = "Starting..."
+	end
+end
+
+-- Reset Character When Downed: the character is downed while its attribute "Downed" is true
+-- (the game checks that attribute in every client script). The game's own "Hold X - Give Up"
+-- sets Humanoid.Health = 0 (DownClient), and the script does the same at once.
+local function setAutoResetDowned(on)
+	on = on and true or false
+	State.autoResetDowned = on
+	saved.autoResetDowned = on
+	if toggleResetDowned and not syncing then
+		syncing = true
+		pcall(toggleResetDowned.Set, toggleResetDowned, on)
+		syncing = false
 	end
 end
 
@@ -1835,6 +1850,17 @@ toggleShield = help:Toggle({
 	end,
 })
 
+toggleResetDowned = help:Toggle({
+	Title = "Reset Character When Downed",
+	Desc = "When you are downed, reset the character at once (same as Hold X - Give Up). It does not use Revive",
+	Value = State.autoResetDowned,
+	Callback = function(v)
+		if not syncing then
+			setAutoResetDowned(v)
+		end
+	end,
+})
+
 boatDropdown = help:Dropdown({
 	Title = "Boat",
 	Desc = "Boat to spawn at the Dock's ShipSpawner",
@@ -1864,6 +1890,10 @@ help:Paragraph({
 help:Paragraph({
 	Title = "Turn Off Shield with Auto Help",
 	Desc = "When it is on, the script turns your base shield off while Auto Spawn Boats or Auto Buy Dock is on. It presses the Shield Generator prompt (Disable Shield). Turn the switch off to keep your shield on. The script never turns the shield back on.",
+})
+help:Paragraph({
+	Title = "Reset Character When Downed",
+	Desc = "When you are downed, the script resets your character at once. This is the same as Hold X - Give Up. It does not buy a Revive. Auto Respawn then skips the death screen if it is on.",
 })
 help:Paragraph({
 	Title = "1. Auto Complete",
@@ -1911,7 +1941,7 @@ help:Paragraph({
 })
 help:Paragraph({
 	Title = "Save",
-	Desc = "Switches, Buy Method, Walk Speed, Boat, Auto Spawn Boats, Auto Buy Dock and Turn Off Shield are saved. They stay after a reload.",
+	Desc = "Switches, Buy Method, Walk Speed, Boat, Auto Spawn Boats, Auto Buy Dock, Turn Off Shield and Reset Character When Downed are saved. They stay after a reload.",
 })
 
 ---------------------------------------------------------------------------
@@ -1998,6 +2028,7 @@ getgenv().TycoonAutoUI = {
 	setAutoBoat = setAutoBoat,
 	setAutoDock = setAutoDock,
 	setShieldOff = setShieldOff,
+	setAutoResetDowned = setAutoResetDowned,
 	setBoat = setBoat,
 	state = State,
 }
@@ -2370,6 +2401,42 @@ local function respawnCheck()
 			ev:FireServer()
 		end)
 	end
+end
+
+---------------------------------------------------------------------------
+---------------------------------------------------------------------------
+-- Reset Character When Downed (Auto Help tab)
+---------------------------------------------------------------------------
+
+-- The game marks a downed character with the attribute "Downed" = true (its own client
+-- scripts check that attribute). While downed, the character is still alive (Health > 0) and
+-- the server puts a DownClient script in it: the DownedUI screen with "Hold X - Give Up",
+-- "Self Revive - 25 R$" and "Revive - Invite Friend". Give Up sets Humanoid.Health = 0
+-- (DownClient). With the toggle on, the script does the Give Up part at once: sets
+-- Humanoid.Health = 0, so the character dies and respawns (Auto Respawn then skips the
+-- death screen). It never buys a Revive. Own loop every 0.08 s, with Auto Respawn.
+local downedResetChar = nil
+
+local function downedCheck()
+	if not State.autoResetDowned then
+		return
+	end
+	local char = lp.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not char or not hum then
+		return
+	end
+	if char:GetAttribute("Downed") ~= true or hum.Health <= 0 then
+		return
+	end
+	if downedResetChar ~= char then
+		downedResetChar = char
+		print("[TycoonAuto] downed: reset character")
+		if State.running then
+			State.action = "Downed: resetting character..."
+		end
+	end
+	hum.Health = 0
 end
 
 ---------------------------------------------------------------------------
@@ -2842,10 +2909,12 @@ end
 
 task.spawn(main)
 
--- Auto Respawn has its own loop, so a long walk or pump does not delay it.
+-- Auto Respawn and Reset Character When Downed have their own loop, so a long walk or pump
+-- does not delay them.
 task.spawn(function()
 	while not State.destroyed do
 		pcall(respawnCheck)
+		pcall(downedCheck)
 		task.wait(0.08)
 	end
 end)
