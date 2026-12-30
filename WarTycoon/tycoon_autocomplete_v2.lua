@@ -1,7 +1,9 @@
 --[[
 	War Tycoon - base auto-complete script with GUI (placeId 4639625707) - v2
-	v2: panel built with WindUI (https://github.com/Footagesus/WindUI). It has two tabs:
-	"Auto Farm" (all controls and status) and "Auto Boat Help" (boat toggles, boat status and shield options).
+	v2: panel built with WindUI (https://github.com/Footagesus/WindUI). It has four tabs:
+	"Auto Farm" (all controls and status), "Auto Boat Help" (boat toggles, boat status, shield
+	options, Auto Kill Help), "Auto Vehicle Help" (ground vehicle toggles, vehicle status and the
+	same options for ground vehicles) and "Misc" (Auto Collect and ESP for Cosmic Fragments).
 	The old script (tycoon_autocomplete.lua) stays as it is; this file is the v2 copy.
 	Built from the earlier session's reversed findings:
 
@@ -107,6 +109,11 @@ local State = {
 	autoDock = saved.autoDock == true, -- Auto Help tab: Auto Farm that buys only the boat dock buttons
 	boatStatus = "Off", -- Auto Help tab: what Auto Spawn Boats is doing (or why it waits)
 	boat = (type(saved.boat) == "string" and saved.boat ~= "") and saved.boat or "Jetski", -- boat for Auto Spawn Boats
+	autoVehicle = saved.autoVehicle == true, -- Auto Vehicle Help tab: spawn the chosen ground vehicle at the Vehicle Garage
+	vehicleSit = saved.vehicleSit ~= false, -- Auto Vehicle Help tab: sit in the driver seat of the spawned vehicle and stay there
+	autoGarage = saved.autoGarage == true, -- Auto Vehicle Help tab: Auto Farm that buys only the vehicle garage buttons
+	vehicleStatus = "Off", -- Auto Vehicle Help tab: what Auto Spawn Vehicles is doing (or why it waits)
+	vehicle = (type(saved.vehicle) == "string" and saved.vehicle ~= "") and saved.vehicle or "MRZR Buggy", -- ground vehicle for Auto Spawn Vehicles
 	shieldOff = saved.shieldOff ~= false, -- Auto Help tab: turn the base shield off while Auto Spawn Boats or Auto Buy Dock is on
 	shieldStatus = "Off", -- Auto Help tab: what the shield toggle is doing (or why it waits)
 	autoResetDowned = saved.autoResetDowned ~= false, -- Auto Help tab: reset the character at once when downed
@@ -693,6 +700,22 @@ local function isDockButton(btn)
 	return false
 end
 
+-- Vehicle garage buttons: the vehicle garage buildings and land vehicle upgrades (Vehicle Garage,
+-- VehicleGarageUpgrade1/2, Tank Garage, Factory Land Vehicles, Vehicle Operations). Weapon
+-- givers and the Gunship are not part of the garage.
+local function isVehicleButton(btn)
+	local name = string.lower(btn.Name)
+	if string.find(name, "giver", 1, true) or string.find(name, "gunship", 1, true) then
+		return false
+	end
+	for _, word in ipairs({ "vehicle", "garage" }) do
+		if string.find(name, word, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
 -- Can this button be bought/unlocked right now?
 local function isBuyable(btn, cash)
 	local kind = btn:GetAttribute("ButtonType")
@@ -718,7 +741,7 @@ local function pickButton(ty, cash)
 	local now = os.clock()
 	for _, btn in ipairs(ub:GetChildren()) do
 		local skipped = (unreachable[btn] ~= nil and now < unreachable[btn]) or (skipUntil[btn] ~= nil and now < skipUntil[btn])
-		if not skipped and isOwnedType(btn) and (not State.autoDock or isDockButton(btn)) and btn:FindFirstChild("Gradient", true) and isGateOpen(btn) and isBuyable(btn, cash) then
+		if not skipped and isOwnedType(btn) and (not State.autoDock or isDockButton(btn)) and (not State.autoGarage or isVehicleButton(btn)) and btn:FindFirstChild("Gradient", true) and isGateOpen(btn) and isBuyable(btn, cash) then
 			local price = tonumber(btn:GetAttribute("Price")) or 0
 			local r = buttonRank(btn, price, pos)
 			if r < bestRank then
@@ -740,7 +763,7 @@ local function nextRetry(ty, cash)
 	local now = os.clock()
 	local bestBtn, bestAt = nil, math.huge
 	for _, btn in ipairs(ub:GetChildren()) do
-		if isOwnedType(btn) and (not State.autoDock or isDockButton(btn)) and btn:FindFirstChild("Gradient", true) and isGateOpen(btn) and isBuyable(btn, cash) then
+		if isOwnedType(btn) and (not State.autoDock or isDockButton(btn)) and (not State.autoGarage or isVehicleButton(btn)) and btn:FindFirstChild("Gradient", true) and isGateOpen(btn) and isBuyable(btn, cash) then
 			for _, at in ipairs({ skipUntil[btn], unreachable[btn] }) do
 				if at and at > now and at < bestAt then
 					bestBtn, bestAt = btn, at
@@ -1535,6 +1558,87 @@ local function boatIndex(name)
 end
 State.boat = pickBoat()
 
+-- Ground vehicles for the Auto Vehicle Help tab (VEH): the land vehicles of MountSpawnerContent
+-- (StarterVehicle = the starter buggies, Vehicle = light vehicles, Tank = tanks, StorageConfigs
+-- = the KamAZ trucks; the hovercraft category is left out). Boats are the Ship category.
+-- VEH.need: Auto Spawn Vehicles must spawn the vehicle now; VEH.list: the dropdown names.
+local VEH = {
+	need = saved.autoVehicle == true,
+	retryAt = 0,
+	lastChar = nil,
+	lastError = nil,
+	refused = nil, -- the last vehicle name that could not spawn, and why
+	refusedWhy = nil,
+	sitPrinted = false,
+	spawnedName = nil, -- the name of the vehicle this tab spawned last
+	watched = nil,
+	watchConns = {},
+	GARAGE_OFFSET = Vector3.new(0, 4, 8), -- where the character waits: next to the SpawnPos
+	RETRY_SECONDS = 5,
+	RESPAWN_MIN = 1, -- shortest gap between two spawns
+	SEAT_WAIT = 3, -- seconds to wait for the game to put the character in the seat
+	list = {},
+	set = {},
+}
+
+function VEH.names()
+	local out = {}
+	local cfg = ReplicatedStorage:FindFirstChild("Configurations")
+	local content = cfg and cfg:FindFirstChild("Content")
+	local msc = content and content:FindFirstChild("MountSpawnerContent")
+	if msc then
+		for _, catName in ipairs({ "StarterVehicle", "Vehicle", "Tank", "StorageConfigs" }) do
+			local cat = msc:FindFirstChild(catName)
+			local items = {}
+			if cat then
+				for _, m in ipairs(cat:GetChildren()) do
+					if m:IsA("Configuration") and m:GetAttribute("PartResourceType") == "Land" then
+						items[#items + 1] = { name = m.Name, order = tonumber(m:GetAttribute("LayoutOrder")) or 999 }
+					end
+				end
+			end
+			table.sort(items, function(a, b)
+				if a.order ~= b.order then
+					return a.order < b.order
+				end
+				return a.name < b.name
+			end)
+			for _, it in ipairs(items) do
+				out[#out + 1] = it.name
+			end
+		end
+	end
+	if #out == 0 then
+		out[1] = "MRZR Buggy"
+	end
+	return out
+end
+
+VEH.list = VEH.names()
+for _, n in ipairs(VEH.list) do
+	VEH.set[n] = true
+end
+
+function VEH.pick()
+	if VEH.set[State.vehicle] then
+		return State.vehicle
+	end
+	if VEH.set["MRZR Buggy"] then
+		return "MRZR Buggy"
+	end
+	return VEH.list[1] or "MRZR Buggy"
+end
+
+function VEH.index(name)
+	for i, n in ipairs(VEH.list) do
+		if n == name then
+			return i
+		end
+	end
+	return 1
+end
+State.vehicle = VEH.pick()
+
 local toggleComplete, toggleRebirth, toggleRespawn, toggleRepair
 local buyDropdown, speedSlider
 local cashPara, pendingPara, buttonsPara, doingPara
@@ -1543,6 +1647,7 @@ local toggleShield, shieldStatusPara, toggleResetDowned
 local toggleKillHelp, killHelpStatusPara
 local toggleCollect, collectStatusPara, toggleEsp, espStatusPara
 local currentBoat = State.boat
+local vui = { lastStatus = "Off" } -- Auto Vehicle Help tab widgets
 
 -- Setters: change State, save the choice, and move the matching widget.
 
@@ -1560,13 +1665,23 @@ local function setRunning(on)
 		State.action = "Starting..."
 	else
 		State.action = "Idle"
-		-- Auto Buy Dock runs inside Auto Complete. Turning Auto Complete off ends dock mode too.
+		-- Auto Buy Dock and Auto Buy Garage run inside Auto Complete. Turning Auto Complete off
+		-- ends dock and garage mode too.
 		if State.autoDock then
 			State.autoDock = false
 			saved.autoDock = false
 			if toggleDock and not syncing then
 				syncing = true
 				pcall(toggleDock.Set, toggleDock, false)
+				syncing = false
+			end
+		end
+		if State.autoGarage then
+			State.autoGarage = false
+			saved.autoGarage = false
+			if vui.garage and not syncing then
+				syncing = true
+				pcall(vui.garage.Set, vui.garage, false)
 				syncing = false
 			end
 		end
@@ -1644,6 +1759,37 @@ local function setSitInBoat(on)
 	end
 end
 
+-- Auto Spawn Vehicles (Auto Vehicle Help tab): the same for the chosen ground vehicle. The
+-- vehicle logic is below (VEH.tick).
+function vui.setAutoVehicle(on)
+	on = on and true or false
+	State.autoVehicle = on
+	saved.autoVehicle = on
+	if on then
+		VEH.need = true
+		VEH.retryAt = 0
+	end
+	if vui.auto and not syncing then
+		syncing = true
+		pcall(vui.auto.Set, vui.auto, on)
+		syncing = false
+	end
+end
+
+-- Keep Sitting in the Vehicle: after Auto Spawn Vehicles spawns the vehicle, go to the driver
+-- seat and fire its Drive prompt, then stay in the seat. Turned off, the character gets out and
+-- stands next to the vehicle.
+function vui.setVehicleSit(on)
+	on = on and true or false
+	State.vehicleSit = on
+	saved.vehicleSit = on
+	if vui.sit and not syncing then
+		syncing = true
+		pcall(vui.sit.Set, vui.sit, on)
+		syncing = false
+	end
+end
+
 -- Auto Buy Dock is an Auto Farm that buys only the boat dock buttons. It turns Auto Complete
 -- on, so the script earns Cash and collects it, but the button picker skips every non-dock button.
 local function setAutoDock(on)
@@ -1665,6 +1811,27 @@ local function setAutoDock(on)
 	end
 end
 
+-- Auto Buy Garage is the same Auto Farm for the ground vehicle buttons: it turns Auto Complete
+-- on and the button picker skips every button that is not a vehicle garage button.
+function vui.setAutoGarage(on)
+	on = on and true or false
+	State.autoGarage = on
+	saved.autoGarage = on
+	if vui.garage and not syncing then
+		syncing = true
+		pcall(vui.garage.Set, vui.garage, on)
+		syncing = false
+	end
+	if on then
+		if not State.running then
+			setRunning(true)
+		end
+		State.action = "Auto Buy Garage: looking for vehicle garage buttons"
+	elseif State.running then
+		State.action = "Starting..."
+	end
+end
+
 -- Reset Character When Downed: the character is downed while its attribute "Downed" is true
 -- (the game checks that attribute in every client script). The game's own "Hold X - Give Up"
 -- sets Humanoid.Health = 0 (DownClient), and the script does the same at once.
@@ -1672,10 +1839,14 @@ local function setAutoResetDowned(on)
 	on = on and true or false
 	State.autoResetDowned = on
 	saved.autoResetDowned = on
-	if toggleResetDowned and not syncing then
-		syncing = true
-		pcall(toggleResetDowned.Set, toggleResetDowned, on)
-		syncing = false
+	if not syncing then
+		for _, w in ipairs({ toggleResetDowned, vui.reset }) do
+			if w then
+				syncing = true
+				pcall(w.Set, w, on)
+				syncing = false
+			end
+		end
 	end
 end
 
@@ -1735,10 +1906,14 @@ local function setShieldOff(on)
 	State.shieldOff = on
 	saved.shieldOff = on
 	shieldRetryAt = 0
-	if toggleShield and not syncing then
-		syncing = true
-		pcall(toggleShield.Set, toggleShield, on)
-		syncing = false
+	if not syncing then
+		for _, w in ipairs({ toggleShield, vui.shield }) do
+			if w then
+				syncing = true
+				pcall(w.Set, w, on)
+				syncing = false
+			end
+		end
 	end
 end
 
@@ -1753,6 +1928,21 @@ local function setBoat(name)
 	if boatDropdown and not syncing then
 		syncing = true
 		pcall(boatDropdown.Select, boatDropdown, name)
+		syncing = false
+	end
+end
+
+function vui.setVehicle(name)
+	if type(name) ~= "string" or not VEH.set[name] then
+		return
+	end
+	State.vehicle = name
+	saved.vehicle = name
+	VEH.need = true
+	VEH.retryAt = 0
+	if vui.dropdown and not syncing then
+		syncing = true
+		pcall(vui.dropdown.Select, vui.dropdown, name)
 		syncing = false
 	end
 end
@@ -2013,6 +2203,85 @@ toggleEsp = misc:Toggle({
 
 espStatusPara = misc:Paragraph({ Title = "ESP status", Desc = "Off" })
 
+---------------------------------------------------------------------------
+-- Tab: Auto Vehicle Help
+---------------------------------------------------------------------------
+
+vui.tab = Window:Tab({ Title = "Auto Vehicle Help", Icon = "car" })
+
+vui.tab:Section({ Title = "Auto Vehicle Help" })
+
+vui.auto = vui.tab:Toggle({
+	Title = "Auto Spawn Vehicles",
+	Desc = "Go to the Vehicle Garage and spawn the chosen ground vehicle. Spawns it again after respawn or when it is destroyed",
+	Value = State.autoVehicle,
+	Callback = function(v)
+		if not syncing then
+			vui.setAutoVehicle(v)
+		end
+	end,
+})
+
+vui.sit = vui.tab:Toggle({
+	Title = "Keep Sitting in the Vehicle",
+	Desc = "After Auto Spawn Vehicles spawns the vehicle, sit in the driver seat and stay there. Turn it off to get out and stand next to the vehicle",
+	Value = State.vehicleSit,
+	Callback = function(v)
+		if not syncing then
+			vui.setVehicleSit(v)
+		end
+	end,
+})
+
+vui.garage = vui.tab:Toggle({
+	Title = "Auto Buy Garage",
+	Desc = "Auto Farm for the vehicle garage only: earns Cash and buys the vehicle and garage buttons (Vehicle Garage, Tank Garage, Factory Land Vehicles)",
+	Value = State.autoGarage,
+	Callback = function(v)
+		if not syncing then
+			vui.setAutoGarage(v)
+		end
+	end,
+})
+
+vui.shield = vui.tab:Toggle({
+	Title = "Turn Off Shield with Auto Help",
+	Desc = "While Auto Spawn Vehicles or Auto Buy Garage is on, turn the base shield off. It does not turn the shield back on",
+	Value = State.shieldOff,
+	Callback = function(v)
+		if not syncing then
+			setShieldOff(v)
+		end
+	end,
+})
+
+vui.reset = vui.tab:Toggle({
+	Title = "Reset Character When Downed",
+	Desc = "When you are downed, reset the character at once (same as Hold X - Give Up). It does not use Revive",
+	Value = State.autoResetDowned,
+	Callback = function(v)
+		if not syncing then
+			setAutoResetDowned(v)
+		end
+	end,
+})
+
+vui.dropdown = vui.tab:Dropdown({
+	Title = "Vehicle",
+	Desc = "Ground vehicle to spawn at the Vehicle Garage",
+	Values = VEH.list,
+	Value = VEH.index(State.vehicle),
+	Callback = function(choice)
+		if not syncing and VEH.set[choice] then
+			vui.setVehicle(choice)
+		end
+	end,
+})
+
+vui.status = vui.tab:Paragraph({ Title = "Vehicle status", Desc = "Off" })
+
+vui.shieldStatus = vui.tab:Paragraph({ Title = "Shield status", Desc = "Off" })
+
 
 ---------------------------------------------------------------------------
 -- Live status
@@ -2066,6 +2335,11 @@ conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 	if State.shieldStatus ~= lastShieldStatus then
 		lastShieldStatus = State.shieldStatus
 		shieldStatusPara:SetDesc(State.shieldStatus)
+		vui.shieldStatus:SetDesc(State.shieldStatus)
+	end
+	if State.vehicleStatus ~= vui.lastStatus then
+		vui.lastStatus = State.vehicleStatus
+		vui.status:SetDesc(State.vehicleStatus)
 	end
 	if State.killHelpStatus ~= lastKillHelpStatus then
 		lastKillHelpStatus = State.killHelpStatus
@@ -2115,6 +2389,10 @@ getgenv().TycoonAutoUI = {
 	setShieldOff = setShieldOff,
 	setAutoResetDowned = setAutoResetDowned,
 	setKillHelp = setKillHelp,
+	setAutoVehicle = vui.setAutoVehicle,
+	setVehicleSit = vui.setVehicleSit,
+	setAutoGarage = vui.setAutoGarage,
+	setVehicle = vui.setVehicle,
 	setAutoCollect = setAutoCollect,
 	setEspFragments = setEspFragments,
 	setBoat = setBoat,
@@ -2303,7 +2581,7 @@ local function standCycle()
 
 	-- Complete: no Cash button, no unlockable Rebirth button and no broken generator left
 	-- for a while.
-	if State.running and not State.autoDock and not hasActionable(ty) and not (State.autoRepair and hasBrokenBox(ty)) and os.clock() - (State.lastBuyAt or os.clock()) >= CONFIG.doneAfterIdle then
+	if State.running and not State.autoDock and not State.autoGarage and not hasActionable(ty) and not (State.autoRepair and hasBrokenBox(ty)) and os.clock() - (State.lastBuyAt or os.clock()) >= CONFIG.doneAfterIdle then
 		if handleComplete(ty) == "off" then
 			State.action = "Done: base complete"
 			setRunning(false)
@@ -2416,18 +2694,18 @@ local function cycle()
 			task.wait(0.5)
 		end
 	elseif CONFIG.upgrades then
-		State.action = State.autoDock and "Auto Buy Dock: earning cash for dock buttons" or "Earning cash"
+		State.action = State.autoDock and "Auto Buy Dock: earning cash for dock buttons" or (State.autoGarage and "Auto Buy Garage: earning cash for garage buttons" or "Earning cash")
 		tryUpgrade(svc, cash)
 		task.wait(0.3)
 	else
-		State.action = State.autoDock and "Auto Buy Dock: earning cash for dock buttons" or "Earning cash"
+		State.action = State.autoDock and "Auto Buy Dock: earning cash for dock buttons" or (State.autoGarage and "Auto Buy Garage: earning cash for garage buttons" or "Earning cash")
 		task.wait(0.2)
 	end
 
 	-- Stop when only non-Cash buttons remain for a while.
 	-- Complete: no Cash button, no unlockable Rebirth button and no broken generator left
 	-- for a while.
-	if State.running and not State.autoDock and not hasActionable(ty) and not (State.autoRepair and hasBrokenBox(ty)) and os.clock() - (State.lastBuyAt or os.clock()) >= CONFIG.doneAfterIdle then
+	if State.running and not State.autoDock and not State.autoGarage and not hasActionable(ty) and not (State.autoRepair and hasBrokenBox(ty)) and os.clock() - (State.lastBuyAt or os.clock()) >= CONFIG.doneAfterIdle then
 		if handleComplete(ty) == "off" then
 			State.action = "Done: base complete"
 			setRunning(false)
@@ -3261,6 +3539,378 @@ local function boatTick()
 	end
 end
 
+-- Auto Spawn Vehicles (Auto Vehicle Help tab)
+---------------------------------------------------------------------------
+
+-- Ground vehicles spawn from the Vehicle Garage: the SpawnPos part inside
+-- PurchasedObjects.VehicleGarageUpgrade1.Spawner (the "Vehicle Garage" button, already bought in
+-- a fresh base). The game's Spawn button fires MountService.RE.SpawnMount(name) (the same remote
+-- as for the boats). The server spawns a model named after the vehicle in
+-- Workspace["Game Systems"]["Vehicle Workspace"] (light vehicles: MRZR Buggy, ...) or
+-- "Tank Workspace" (tanks), attribute Owner = player name, MountType = Vehicle or Tank,
+-- DespawnAt = spawn + 300 s (the game removes it after 5 minutes), and it replaces an older
+-- vehicle of the player. Checked live: SpawnMount("MRZR Buggy") fired from far away spawned the
+-- buggy at the garage SpawnPos (-2319, 145, -2927) in 0.4 s.
+-- Seating: unlike the boats (the game seats the owner itself), a ground vehicle has a
+-- ProximityPrompt "Drive" on the driver seat (DriveSeat, a VehicleSeat): the character must be
+-- next to it and fire it. Checked live: teleport to DriveSeat.Position + (0, 3, 0), wait 0.25 s,
+-- fireproximityprompt -> seated in 0.25 s. The server checks the distance, so the script always
+-- teleports to the seat before firing. The player's own vehicles: PlayerOwnsMount returns
+-- "Owned" for MRZR Buggy (the starter buggy); every other ground vehicle was "Purchase" or
+-- locked in the test account.
+-- Watches the spawned vehicle: when the game destroys or despawns it (5 minute timer),
+-- VEH.need is set at once (signal, no wait).
+function VEH.watch(vehicle)
+	for _, c in ipairs(VEH.watchConns) do
+		pcall(function()
+			c:Disconnect()
+		end)
+	end
+	table.clear(VEH.watchConns)
+	VEH.watched = vehicle
+	if not vehicle then
+		return
+	end
+	local function gone()
+		if VEH.watched ~= vehicle then
+			return
+		end
+		if State.autoVehicle then
+			VEH.need = true
+		end
+	end
+	pcall(function()
+		VEH.watchConns[#VEH.watchConns + 1] = vehicle.Destroying:Connect(gone)
+	end)
+	pcall(function()
+		VEH.watchConns[#VEH.watchConns + 1] = vehicle.AncestryChanged:Connect(function(_, parent)
+			if parent == nil then
+				gone()
+			end
+		end)
+	end)
+end
+
+-- The garage SpawnPos part of our base (nil when VehicleGarageUpgrade1 is not in the base).
+function VEH.spawnerOf(ty)
+	if not ty then
+		return nil
+	end
+	local po = ty:FindFirstChild("PurchasedObjects")
+	if not po then
+		return nil
+	end
+	local garage = po:FindFirstChild("VehicleGarageUpgrade1")
+	if garage then
+		local holder = garage:FindFirstChild("Spawner", true)
+		local part = holder and holder:FindFirstChild("SpawnPos")
+		if part and part:IsA("BasePart") then
+			return part
+		end
+	end
+	for _, d in ipairs(po:GetDescendants()) do
+		if d.Name == "SpawnPos" and d:IsA("BasePart") then
+			local owner = d.Parent and d.Parent.Parent
+			if owner and string.find(string.lower(owner.Name), "garage", 1, true) then
+				return d
+			end
+		end
+	end
+	return nil
+end
+
+-- Our models of this vehicle name (a set: model = its workspace). Light vehicles live in
+-- Vehicle Workspace, tanks in Tank Workspace; both carry Owner = player name.
+function VEH.our(name)
+	local out = {}
+	local gs = workspace:FindFirstChild("Game Systems")
+	if not gs then
+		return out
+	end
+	for _, wsName in ipairs({ "Vehicle Workspace", "Tank Workspace" }) do
+		local ws = gs:FindFirstChild(wsName)
+		if ws then
+			for _, m in ipairs(ws:GetChildren()) do
+				if m.Name == name then
+					local owner = m:GetAttribute("Owner")
+					if owner == nil or owner == lp.Name then
+						out[m] = ws
+					end
+				end
+			end
+		end
+	end
+	return out
+end
+
+-- The driver seat of a vehicle and its prompt: the ProximityPrompt with ActionText "Drive" on
+-- a VehicleSeat; fall back to a seat named DriveSeat.
+function VEH.driveSeatOf(vehicle)
+	local byName = nil
+	for _, d in ipairs(vehicle:GetDescendants()) do
+		if d:IsA("ProximityPrompt") then
+			local part = d.Parent
+			if part and part:IsA("VehicleSeat") then
+				local act = string.lower(tostring(d.ActionText))
+				if string.find(act, "drive", 1, true) then
+					return part, d
+				end
+			end
+		end
+		if d:IsA("VehicleSeat") and string.lower(d.Name) == "driveseat" then
+			byName = d
+		end
+	end
+	if byName then
+		return byName, byName:FindFirstChildOfClass("ProximityPrompt")
+	end
+	return nil
+end
+
+-- Sit in the driver seat: teleport next to the DriveSeat, fire its Drive prompt and wait for the
+-- seat. True when the character sits in the vehicle. The wait runs out if the character dies.
+function VEH.seatInVehicle(vehicle)
+	local char, hrp, hum = getChar()
+	if not char or not hrp or not hum then
+		return false, "waiting for character"
+	end
+	local seat, prompt = VEH.driveSeatOf(vehicle)
+	if not seat then
+		return false, "no driver seat"
+	end
+	if hum.SeatPart and hum.SeatPart:IsDescendantOf(vehicle) then
+		return true
+	end
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	if prompt then
+		hrp.CFrame = CFrame.new(seat.Position + Vector3.new(0, 3, 0))
+		task.wait(0.25)
+		local c2, _, h2 = getChar()
+		if c2 ~= char or not h2 then
+			return false, "waiting for character"
+		end
+		if not h2.SeatPart then
+			pcall(fireproximityprompt, prompt)
+		end
+	else
+		-- No prompt: stand on the seat so the seat catches the character.
+		hrp.CFrame = CFrame.new(seat.Position + Vector3.new(0, 2, 0))
+	end
+	local t0 = os.clock()
+	while os.clock() - t0 < VEH.SEAT_WAIT do
+		local c3, _, h3 = getChar()
+		if c3 ~= char or not h3 then
+			return false, "waiting for character"
+		end
+		if h3.SeatPart and h3.SeatPart:IsDescendantOf(vehicle) then
+			return true
+		end
+		task.wait(0.1)
+	end
+	return false, "seat did not take"
+end
+
+-- Teleport next to the garage SpawnPos, fire SpawnMount and wait for the new vehicle model.
+-- True when it appears. Dead or waiting for respawn: fire from here (the server has no distance
+-- check, so the vehicle still spawns while the player is dead).
+function VEH.spawnNow(ty, name)
+	local part = VEH.spawnerOf(ty)
+	if not part then
+		return false, "no vehicle garage"
+	end
+	local ev = spawnMountEvent()
+	if not ev then
+		return false, "no SpawnMount remote"
+	end
+	local char, hrp, hum = getChar()
+	if char and hrp then
+		if hum and hum.SeatPart then
+			pcall(function()
+				hum.Sit = false
+			end)
+			task.wait(0.2)
+		end
+		local spot = part.Position + VEH.GARAGE_OFFSET
+		if (hrp.Position - spot).Magnitude > 6 then
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.CFrame = CFrame.new(spot)
+			task.wait(0.5)
+		end
+	end
+	local old = VEH.our(name)
+	pcall(function()
+		ev:FireServer(name)
+	end)
+	local t0 = os.clock()
+	while os.clock() - t0 < 2.5 do
+		task.wait(0.1)
+		for m in pairs(VEH.our(name)) do
+			if not old[m] then
+				return true
+			end
+		end
+	end
+	return false, "vehicle did not appear"
+end
+
+-- One step of Auto Spawn Vehicles, called from its own loop.
+function VEH.tick()
+	if not State.autoVehicle then
+		VEH.need = false
+		VEH.lastChar = lp.Character
+		VEH.sitPrinted = false
+		VEH.spawnedName = nil
+		State.vehicleStatus = "Off"
+		if not State.running and string.sub(State.action, 1, 8) == "Vehicle:" then
+			State.action = "Idle"
+		end
+		return
+	end
+	local char = lp.Character
+	if char ~= VEH.lastChar then
+		VEH.lastChar = char
+		local humNew = char and char:FindFirstChildOfClass("Humanoid")
+		if humNew and humNew.Health > 0 then
+			-- A new character after a respawn: spawn the chosen vehicle again.
+			VEH.need = true
+			VEH.retryAt = 0
+		end
+	end
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local alive = hum ~= nil and hum.Health > 0
+	local name = State.vehicle
+	local vehicle = next(VEH.our(name))
+	if not VEH.need then
+		if vehicle then
+			if alive and State.vehicleSit then
+				if hum.SeatPart and hum.SeatPart:IsDescendantOf(vehicle) then
+					State.vehicleStatus = "Sitting in " .. name .. " at the Garage"
+					if not State.running then
+						State.action = "Vehicle: sitting in " .. name
+					end
+					if not VEH.sitPrinted then
+						VEH.sitPrinted = true
+						print("[TycoonAuto] sitting in " .. name)
+					end
+					return
+				end
+				-- Keep Sitting in the Vehicle: go to the driver seat and fire its Drive prompt.
+				State.vehicleStatus = "Sitting in " .. name .. "..."
+				if not State.running then
+					State.action = "Vehicle: sitting in " .. name
+				end
+				local ok, why = VEH.seatInVehicle(vehicle)
+				if not ok then
+					State.vehicleStatus = "Could not sit in " .. name .. " (" .. tostring(why) .. "). Retry..."
+				end
+				return
+			end
+			if alive and hum.SeatPart and hum.SeatPart:IsDescendantOf(vehicle) then
+				-- Keep Sitting is off and the character still sits in the vehicle: get out and stand
+				-- next to the garage.
+				pcall(function()
+					hum.Sit = false
+				end)
+				pcall(function()
+					hum.Jump = true
+				end)
+				task.wait(0.1)
+				local c2, hrp2, h2 = getChar()
+				if c2 and hrp2 and h2 and not h2.SeatPart then
+					local part = VEH.spawnerOf(getTycoon())
+					if part then
+						hrp2.AssemblyLinearVelocity = Vector3.zero
+						hrp2.CFrame = CFrame.new(part.Position + VEH.GARAGE_OFFSET)
+					end
+				end
+			end
+			State.vehicleStatus = name .. " spawned at the Garage"
+			return
+		end
+		-- The vehicle was destroyed or despawned: spawn it again at once, dead or alive.
+		VEH.need = true
+		if VEH.spawnedName == name then
+			State.vehicleStatus = name .. " was destroyed. Spawning it again..."
+		elseif VEH.refused == name then
+			-- The last check refused this vehicle: keep the reason in the status.
+			State.vehicleStatus = name .. ": " .. tostring(VEH.refusedWhy) .. ". Pick a vehicle you own."
+		else
+			-- A new vehicle name was picked: nothing was spawned for it yet.
+			State.vehicleStatus = "Spawning " .. name .. "..."
+		end
+	end
+	if State.rebirthing then
+		State.vehicleStatus = "Waiting for Rebirth..."
+		return
+	end
+	if os.clock() < VEH.retryAt then
+		return
+	end
+	local ty = getTycoon()
+	if not ty or not VEH.spawnerOf(ty) then
+		-- The garage is a base building. Without it the server ignores SpawnMount.
+		VEH.need = true
+		VEH.retryAt = os.clock() + 2
+		State.vehicleStatus = "Vehicle Garage is not in your base. Buy Vehicle Garage in the base first."
+		if not State.running then
+			State.action = "Vehicle: buy Vehicle Garage first"
+		end
+		return
+	end
+	-- The ownership check is a remote call and can take some seconds: show it in the status.
+	State.vehicleStatus = "Checking " .. name .. "..."
+	if not State.running then
+		State.action = "Checking vehicle: " .. name
+	end
+	local allowed, why = boatSpawnAllowed(name)
+	if not allowed then
+		VEH.need = false
+		VEH.retryAt = os.clock() + VEH.RETRY_SECONDS
+		VEH.refused = name
+		VEH.refusedWhy = why
+		State.vehicleStatus = name .. ": " .. tostring(why) .. ". Pick a vehicle you own."
+		if not State.running then
+			State.action = "Vehicle: " .. name .. " (" .. tostring(why) .. ")"
+		end
+		if VEH.lastError ~= name .. "|" .. tostring(why) then
+			VEH.lastError = name .. "|" .. tostring(why)
+			print("[TycoonAuto] vehicle " .. name .. " not spawned: " .. tostring(why))
+		end
+		return
+	end
+	State.vehicleStatus = "Spawning " .. name .. "..."
+	if not State.running then
+		State.action = "Spawning vehicle: " .. name
+	end
+	local ok, err = VEH.spawnNow(ty, name)
+	if ok then
+		VEH.need = false
+		VEH.retryAt = os.clock() + VEH.RESPAWN_MIN
+		VEH.lastError = nil
+		VEH.refused = nil
+		VEH.refusedWhy = nil
+		VEH.sitPrinted = false
+		VEH.spawnedName = name
+		State.vehicleStatus = name .. " spawned at the Garage"
+		if not State.running then
+			State.action = "Vehicle: " .. name .. " spawned"
+		end
+		print("[TycoonAuto] spawned vehicle " .. name)
+		VEH.watch(next(VEH.our(name)))
+	else
+		VEH.need = true
+		VEH.retryAt = os.clock() + VEH.RETRY_SECONDS
+		State.vehicleStatus = name .. " did not appear (" .. tostring(err) .. "). Retry in " .. VEH.RETRY_SECONDS .. " s."
+		if not State.running then
+			State.action = "Vehicle: " .. name .. " not spawned (" .. tostring(err) .. ")"
+		end
+		if VEH.lastError ~= name .. "|" .. tostring(err) then
+			VEH.lastError = name .. "|" .. tostring(err)
+			warn("[TycoonAuto] vehicle " .. name .. " not spawned: " .. tostring(err))
+		end
+	end
+end
+
 -- The base shield is the purchased "Base Shield" generator. Its one ProximityPrompt shows what
 -- it does now: "Repair $25,000" (broken, shield off), "Enable Shield" (off) or "Disable Shield"
 -- (on). The server checks the distance, so the character must stand at the prompt when it fires.
@@ -3284,7 +3934,7 @@ local function shieldTick()
 		State.shieldStatus = "Off (the shield is not changed)"
 		return
 	end
-	if not (State.autoBoat or State.autoDock) then
+	if not (State.autoBoat or State.autoDock or State.autoVehicle or State.autoGarage) then
 		State.shieldStatus = (active and "Base shield is on." or "Base shield is off.") .. " Waiting for Auto Help."
 		return
 	end
@@ -3358,9 +4008,10 @@ end
 local function main()
 	State.lastBuyAt = os.clock()
 	while not State.destroyed do
-		-- Auto Spawn Boats holds the character at the Dock, Auto Kill Help holds it far from the
-		-- base and Auto Collect moves it from fragment to fragment, so the Auto Farm cycle waits.
-		if not State.running or State.autoBoat or State.autoKillHelp or State.autoCollect then
+		-- Auto Spawn Boats and Auto Spawn Vehicles hold the character at the Dock or the Vehicle
+		-- Garage, Auto Kill Help holds it far from the base and Auto Collect moves it from
+		-- fragment to fragment, so the Auto Farm cycle waits.
+		if not State.running or State.autoBoat or State.autoVehicle or State.autoKillHelp or State.autoCollect then
 			task.wait(0.15)
 		else
 			local ok, err = pcall(cycle)
@@ -3391,6 +4042,14 @@ end)
 task.spawn(function()
 	while not State.destroyed do
 		pcall(boatTick)
+		task.wait(0.15)
+	end
+end)
+
+-- Auto Spawn Vehicles (Auto Vehicle Help tab) has its own loop too.
+task.spawn(function()
+	while not State.destroyed do
+		pcall(VEH.tick)
 		task.wait(0.15)
 	end
 end)
