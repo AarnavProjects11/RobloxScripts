@@ -103,6 +103,7 @@ local State = {
 	autoRespawn = saved.autoRespawn ~= false, -- respawn right after death (skip the kill cam)
 	autoRepair = saved.autoRepair ~= false, -- repair broken base generators (ElectricalBoxes)
 	autoBoat = saved.autoBoat == true, -- spawn the chosen boat at the Dock boat spawner (Auto Help tab)
+	sitInBoat = saved.sitInBoat ~= false, -- Auto Help tab: after Auto Spawn Boats spawns the boat, stay in the seat (do not go back to the dock)
 	autoDock = saved.autoDock == true, -- Auto Help tab: Auto Farm that buys only the boat dock buttons
 	boatStatus = "Off", -- Auto Help tab: what Auto Spawn Boats is doing (or why it waits)
 	boat = (type(saved.boat) == "string" and saved.boat ~= "") and saved.boat or "Jetski", -- boat for Auto Spawn Boats
@@ -1531,7 +1532,7 @@ State.boat = pickBoat()
 local toggleComplete, toggleRebirth, toggleRespawn, toggleRepair
 local buyDropdown, speedSlider
 local cashPara, pendingPara, buttonsPara, doingPara
-local toggleBoat, toggleDock, boatDropdown, boatStatusPara
+local toggleBoat, toggleSit, toggleDock, boatDropdown, boatStatusPara
 local toggleShield, shieldStatusPara, toggleResetDowned
 local currentBoat = State.boat
 
@@ -1613,6 +1614,24 @@ local function setAutoBoat(on)
 	if toggleBoat and not syncing then
 		syncing = true
 		pcall(toggleBoat.Set, toggleBoat, on)
+		syncing = false
+	end
+end
+
+-- Keep Sitting in the Boat: after Auto Spawn Boats spawns the boat, wait for the game to seat
+-- the character in the new boat (about 1.5 s after SpawnMount) and stay in the seat. Turned
+-- on while Auto Spawn Boats is on, the boat is spawned again so the character gets seated.
+local function setSitInBoat(on)
+	on = on and true or false
+	State.sitInBoat = on
+	saved.sitInBoat = on
+	if on and State.autoBoat then
+		boatNeed = true
+		boatRetryAt = 0
+	end
+	if toggleSit and not syncing then
+		syncing = true
+		pcall(toggleSit.Set, toggleSit, on)
 		syncing = false
 	end
 end
@@ -1828,6 +1847,17 @@ toggleBoat = help:Toggle({
 		end,
 })
 
+toggleSit = help:Toggle({
+	Title = "Keep Sitting in the Boat",
+	Desc = "After Auto Spawn Boats spawns the boat, stay in the seat. Turn it off to jump out and stand on the dock",
+	Value = State.sitInBoat,
+	Callback = function(v)
+		if not syncing then
+			setSitInBoat(v)
+		end
+	end,
+})
+
 toggleDock = help:Toggle({
 	Title = "Auto Buy Dock",
 	Desc = "Auto Farm for the boat docks only: earns Cash and buys Dock Path, ship, hovercraft and submarine dock buttons",
@@ -1881,7 +1911,11 @@ help:Section({ Title = "How to use" })
 
 help:Paragraph({
 	Title = "Auto Spawn Boats",
-	Desc = "Turn it on and pick a Boat. The script teleports to the Dock boat spawner and spawns that boat. Then it jumps out of the boat and stands on the dock. After death it respawns, teleports back and spawns the boat again. Pick a boat you own. Your base must have Dock Path. A new base after a Rebirth has no Dock Path until the button is bought.",
+	Desc = "Turn it on and pick a Boat. The script teleports to the Dock boat spawner and spawns that boat. Then it jumps out of the boat and stands on the dock. With Keep Sitting in the Boat on, it stays in the seat instead. After death it respawns, teleports back and spawns the boat again. Pick a boat you own. Your base must have Dock Path. A new base after a Rebirth has no Dock Path until the button is bought.",
+})
+help:Paragraph({
+	Title = "Keep Sitting in the Boat",
+	Desc = "When it is on, after Auto Spawn Boats spawns the boat the script waits for the game to seat you in the boat and stays in the seat. Turn it off to jump out and stand on the dock again.",
 })
 help:Paragraph({
 	Title = "Auto Buy Dock",
@@ -1941,7 +1975,7 @@ help:Paragraph({
 })
 help:Paragraph({
 	Title = "Save",
-	Desc = "Switches, Buy Method, Walk Speed, Boat, Auto Spawn Boats, Auto Buy Dock, Turn Off Shield and Reset Character When Downed are saved. They stay after a reload.",
+	Desc = "Switches, Buy Method, Walk Speed, Boat, Auto Spawn Boats, Keep Sitting in the Boat, Auto Buy Dock, Turn Off Shield and Reset Character When Downed are saved. They stay after a reload.",
 })
 
 ---------------------------------------------------------------------------
@@ -2026,6 +2060,7 @@ getgenv().TycoonAutoUI = {
 	setAutoRespawn = setAutoRespawn,
 	setAutoRepair = setAutoRepair,
 	setAutoBoat = setAutoBoat,
+	setSitInBoat = setSitInBoat,
 	setAutoDock = setAutoDock,
 	setShieldOff = setShieldOff,
 	setAutoResetDowned = setAutoResetDowned,
@@ -2632,6 +2667,8 @@ local function leaveSeat(hum)
 	end)
 end
 
+-- Keep Sitting in the Boat is on: do not call exitBoatToDock. The resting branch of boatTick
+-- shows "Sitting in X at the Dock" while the character sits in the boat.
 local function exitBoatToDock(ty, name)
 	local part = boatSpawnerOf(ty)
 	if not part then
@@ -2720,8 +2757,14 @@ local function boatTick()
 	end
 	local name = State.boat
 	if not boatNeed then
-		if findOurBoat(name) then
-			State.boatStatus = name .. " spawned at the Dock"
+		local ourBoat = findOurBoat(name)
+		if ourBoat then
+			local seat = hum.SeatPart
+			if State.sitInBoat and seat and seat:IsDescendantOf(ourBoat) then
+				State.boatStatus = "Sitting in " .. name .. " at the Dock"
+			else
+				State.boatStatus = name .. " spawned at the Dock"
+			end
 			return
 		elseif os.clock() - boatSpawnedAt > 10 then
 			-- The boat was removed later: spawn it again.
@@ -2780,7 +2823,33 @@ local function boatTick()
 		end
 		print("[TycoonAuto] spawned boat " .. name)
 		boatSpawnedAt = os.clock()
-		exitBoatToDock(ty, name)
+		if State.sitInBoat then
+			-- Keep Sitting in the Boat: wait for the game to seat the character in the new boat
+			-- and stay in the seat (do not jump out and go back to the dock).
+			local seated = false
+			local t0 = os.clock()
+			while os.clock() - t0 < 6 do
+				local char2, _, hum2 = getChar()
+				if not char2 then
+					break
+				end
+				local boat2 = findOurBoat(name)
+				if hum2 and hum2.SeatPart and boat2 and hum2.SeatPart:IsDescendantOf(boat2) then
+					seated = true
+					break
+				end
+				task.wait(0.1)
+			end
+			if seated then
+				State.boatStatus = "Sitting in " .. name .. " at the Dock"
+				if not State.running then
+					State.action = "Boat: sitting in " .. name
+				end
+				print("[TycoonAuto] sitting in " .. name)
+			end
+		else
+			exitBoatToDock(ty, name)
+		end
 	else
 		boatNeed = true
 		boatRetryAt = os.clock() + BOAT_RETRY_SECONDS
