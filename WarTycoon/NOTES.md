@@ -313,3 +313,26 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   the test set `Character:SetAttribute("Downed", true)` on the living character (the same
   attribute the game reads). Toggle off -> health stayed 100 for 1 s, no reset. Toggle on ->
   character reset at 0.1 s, new character alive at 0.6 s. Toggle restored to ON (default).
+
+## Keep Sitting in the Boat (Auto Help tab, below Auto Spawn Boats)
+
+- Toggle "Keep Sitting in the Boat" (saved `TycoonAutoSaved.sitInBoat`, default ON,
+  `TycoonAutoUI.setSitInBoat`).
+- ON: after Auto Spawn Boats spawns the boat, the script does NOT call `exitBoatToDock`. It
+  waits up to 6 s for the game to seat the character in the new boat (`Humanoid.SeatPart` is
+  inside the new boat model), prints `[TycoonAuto] sitting in X` and keeps the character in
+  the seat. Boat status shows "Sitting in X at the Dock" while seated (checked every 0.15 s in
+  the resting branch of `boatTick`). Turning the toggle on while Auto Spawn Boats is on sets
+  `boatNeed = true`, so the boat is spawned again and the character gets seated.
+- OFF: old flow, `exitBoatToDock` jumps out (Humanoid.Sit = false) and stands the character on
+  the dock land; Boat status "X spawned at the Dock".
+- `spawnBoatNow` still leaves an old seat before it teleports to the base spawn point
+  (`boatFireSpot`), so a seated character does not drag the old boat when it respawns.
+- Checked live 2026-12-30 (client 7032, generation 2, base Alpha, Dock Path bought): toggle ON
+  (default, saved nil) -> switch on: "Spawning Jetski..." -> "Jetski spawned at the Dock" ->
+  at t=3 s the game seated the character in the new Jetski, status "Sitting in Jetski at the
+  Dock", still seated 13 s later, boat stayed at (-2070, 137, -3367). Toggle OFF -> switch off
+  and on: the character left the seat at once and stood at (-2068, 149, -3343) on the dock,
+  status "Jetski spawned at the Dock", boat stayed in the water 11 s+. Auto Complete was on
+  during the test (the farm paused while Auto Spawn Boats was on, as before). Saved state
+  restored: autoBoat off, sitInBoat default ON.
