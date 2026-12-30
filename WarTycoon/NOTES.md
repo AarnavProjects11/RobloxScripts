@@ -407,3 +407,48 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   same spot. Toggle off -> status "Off", next death respawned at the base spawn (-2238, 149,
   -3210) and stayed there. User toggles restored: Auto Complete on, Auto Respawn off,
   Reset Character When Downed on, Auto Kill Help off.
+
+## Auto Collect and ESP for Cosmic Fragments (Misc tab)
+
+- New tab "Misc" (icon "wrench") with section "Misc": toggle "Auto Collect" (saved
+  `TycoonAutoSaved.autoCollect`, default OFF, `TycoonAutoUI.setAutoCollect`), row "Collect
+  status", toggle "ESP" (saved `TycoonAutoSaved.espFragments`, default OFF,
+  `TycoonAutoUI.setEspFragments`), row "ESP status".
+- Cosmic Fragments: models `CosmicFragment_N` in
+  `Workspace["Game Systems"]["Collectibles Workspace"].CosmicFragment` (30 on the map when
+  checked; the game adds new ones: 59, 60, 61 appeared later). Attributes `Disabled`,
+  `Claimed`. Parts: MainPart, PromptPart with a ProximityPrompt ("Pick Up", HoldDuration 5,
+  MaxActivationDistance 10, RequiresLineOfSight false, Custom style). Client:
+  `ReplicatedFirst.Client.Controllers.CollectibleController` (Knit controller) connects
+  PromptButtonHoldBegan/Ended for the animation; its Triggered handler is empty. Config:
+  `ReplicatedStorage.Shared.Data.Collectibles.CosmicFragment` (Pickup.Consumable = true,
+  Dropable = false; ResearchPointsReward "ClaimCosmicFragment" -> 500-700 RP, daily cap
+  15000; the task "Collect 15 Cosmic Fragments around the map" is in
+  ReplicatedStorage.Modules.Tables.LimitedBundles). Knit CollectibleService has no pickup
+  remote (only RF.RequestCollectibleDrop, RP.CollectiblesInventory, RE.OnCollectibleCreated).
+- Pickup works with `fireproximityprompt(prompt)`: the server sets Claimed = true and
+  Disabled = true in about 0.3 s and removes the model after the 2.4 s slam animation.
+  Checked live: CosmicFragment_9 at (-2900, 143, 3200), character next to it, fire ->
+  Claimed = true at 0.3 s, folder 30 -> 29.
+- Auto Collect (`collectTick`, own loop every 0.2 s together with `espTick`): toggle on ->
+  list of fragments that are not Claimed/Disabled, nearest first; the character is
+  teleported to `promptPart.Position + (0, 2.5, 2.5)` (velocity zero), after 0.15 s
+  `fireproximityprompt` is fired, the script waits up to 0.6 s for Claimed/Disabled, prints
+  `[TycoonAuto] collected CosmicFragment_N`, then goes to the next one. A fragment that
+  does not claim is tried again after 2 s. Status: "Collecting X (N left)...", "Collected X
+  (N left)", "X: pickup failed. Retry in 2 s.", "No Cosmic Fragments left. Waiting for new
+  ones...", "Waiting for respawn...". The Auto Farm main loop pauses while Auto Collect is
+  on (same as Auto Spawn Boats).
+- ESP (`espTick`): one Highlight named "TycoonAutoESP" on every fragment model (fill
+  Color3(0, 110, 255), outline Color3(120, 200, 255), FillTransparency 0.45, DepthMode
+  AlwaysOnTop so it shows through walls, Adornee = model, Parent = model). Highlights follow
+  the folder: new fragments get one, removed ones lose theirs; all are destroyed when the
+  toggle is off or the script is destroyed. Status "N Cosmic Fragments highlighted".
+- Checked live 2026-12-30 (client 7032, placeId 4639625707): ESP on -> 24-26 highlights on
+  the fragment models, off -> 0. Auto Collect on with Auto Complete on -> fragments 22 -> 10
+  in 6 s, character at the fragment positions, Doing "Auto Collect: CosmicFragment_x", Auto
+  Complete paused, status correct; off -> status "Off", Auto Farm walked to the collector
+  again. Note: the test collected about 16 fragments (task progress + Research Points).
+  CosmicFragment_43 (y = 379) did not claim on the first try (retry after 2 s); a manual
+  try at CosmicFragment_59 claimed in 0.8 s. Saved state restored: Auto Complete on, Auto
+  Collect off, ESP off (buyMode was set to walk by the user during the session).
