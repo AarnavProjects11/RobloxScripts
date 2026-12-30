@@ -1838,7 +1838,7 @@ help:Section({ Title = "Auto Help" })
 
 toggleBoat = help:Toggle({
 	Title = "Auto Spawn Boats",
-	Desc = "Go to the boat spawner and spawn the chosen boat. Spawns it again after respawn",
+	Desc = "Go to the boat spawner and spawn the chosen boat. Spawns it again after respawn or when it is destroyed",
 	Value = State.autoBoat,
 	Callback = function(v)
 		if not syncing then
@@ -1911,7 +1911,7 @@ help:Section({ Title = "How to use" })
 
 help:Paragraph({
 	Title = "Auto Spawn Boats",
-	Desc = "Turn it on and pick a Boat. The script teleports to the Dock boat spawner and spawns that boat. Then it jumps out of the boat and stands on the dock. With Keep Sitting in the Boat on, it stays in the seat instead. After death it respawns, teleports back and spawns the boat again. Pick a boat you own. Your base must have Dock Path. A new base after a Rebirth has no Dock Path until the button is bought.",
+	Desc = "Turn it on and pick a Boat. The script teleports to the Dock boat spawner and spawns that boat. Then it jumps out of the boat and stands on the dock. With Keep Sitting in the Boat on, it stays in the seat instead. After death it respawns, teleports back and spawns the boat again. If the boat is destroyed, the script spawns it again at once, even while you are dead. Pick a boat you own. Your base must have Dock Path. A new base after a Rebirth has no Dock Path until the button is bought.",
 })
 help:Paragraph({
 	Title = "Keep Sitting in the Boat",
@@ -2488,10 +2488,45 @@ end
 -- Owned boats: MountInfoService.RF.PlayerOwnsMount:InvokeServer(name) returns "Owned" for a
 -- boat the player owns ("Purchase" for Barracuda, not owned).
 local BOAT_TELEPORT_OFFSET = Vector3.new(0, 4, 0)
-local BOAT_RETRY_SECONDS = 30
+local BOAT_RETRY_SECONDS = 5
+local BOAT_RESPAWN_MIN = 1 -- shortest gap between two spawns: no hot loop when the boat vanishes at once
 local boatLastChar = lp.Character
 local boatLastError = nil
-local boatSpawnedAt = 0
+local boatSitPrinted = false
+-- Watches the spawned boat: when the game destroys it, boatNeed is set at once (signal, no wait).
+local boatWatched, boatWatchConns = nil, {}
+
+local function watchBoat(boat)
+	for _, c in ipairs(boatWatchConns) do
+		pcall(function()
+			c:Disconnect()
+		end)
+	end
+	table.clear(boatWatchConns)
+	boatWatched = boat
+	if not boat then
+		return
+	end
+	local function gone()
+		if boatWatched ~= boat then
+			return
+		end
+		-- The boat was destroyed or taken out of the Boat Workspace: spawn it again at once.
+		if State.autoBoat then
+			boatNeed = true
+		end
+	end
+	pcall(function()
+		boatWatchConns[#boatWatchConns + 1] = boat.Destroying:Connect(gone)
+	end)
+	pcall(function()
+		boatWatchConns[#boatWatchConns + 1] = boat.AncestryChanged:Connect(function(_, parent)
+			if parent == nil then
+				gone()
+			end
+		end)
+	end)
+end
 
 -- The BoatSpawner part of our base (nil until Dock Path is bought; after a Rebirth it is gone
 -- until Dock Path is bought again).
@@ -2618,27 +2653,28 @@ local function spawnBoatNow(ty, name)
 	if not part then
 		return false, "no boat spawner"
 	end
-	local char, hrp, hum = getChar()
-	if not char or not hrp then
-		return false, "no character"
-	end
-	-- Leave an old seat first: a seated character drags the old boat along when it teleports.
-	if hum and hum.SeatPart then
-		pcall(function()
-			hum.Sit = false
-		end)
-		task.wait(0.2)
-	end
-	local spot = boatFireSpot(ty) or (part.Position + BOAT_TELEPORT_OFFSET)
-	if (hrp.Position - spot).Magnitude > 6 then
-		hrp.AssemblyLinearVelocity = Vector3.zero
-		hrp.CFrame = CFrame.new(spot)
-		task.wait(0.6)
-	end
 	local ev = spawnMountEvent()
 	if not ev then
 		return false, "no SpawnMount remote"
 	end
+	local char, hrp, hum = getChar()
+	if char and hrp then
+		-- Leave an old seat first: a seated character drags the old boat along when it teleports.
+		if hum and hum.SeatPart then
+			pcall(function()
+				hum.Sit = false
+			end)
+			task.wait(0.2)
+		end
+		local spot = boatFireSpot(ty) or (part.Position + BOAT_TELEPORT_OFFSET)
+		if (hrp.Position - spot).Magnitude > 6 then
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.CFrame = CFrame.new(spot)
+			task.wait(0.6)
+		end
+	end
+	-- Dead or waiting for respawn (no living character): fire from here. The server has no
+	-- distance check, so the boat still spawns while the player is dead.
 	local old = findOurBoat(name)
 	pcall(function()
 		ev:FireServer(name)
@@ -2683,8 +2719,12 @@ local function exitBoatToDock(ty, name)
 			return
 		end
 		local boat = findOurBoat(name)
+		if not boat then
+			-- The boat was destroyed: leave it to boatTick, which spawns it again at once.
+			return
+		end
 		local seat = hum.SeatPart
-		if boat and seat and seat:IsDescendantOf(boat) then
+		if seat and seat:IsDescendantOf(boat) then
 			break
 		end
 		task.wait(0.1)
@@ -2746,34 +2786,34 @@ local function boatTick()
 			boatRetryAt = 0
 		end
 	end
-	if not char then
-		State.boatStatus = "Waiting for character..."
-		return
-	end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	if not hum or hum.Health <= 0 then
-		State.boatStatus = "Waiting for respawn..."
-		return
-	end
+	-- A dead character (or no character yet) does not stop the boat respawn: the boat only
+	-- needs Dock Path and the SpawnMount remote.
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local alive = hum ~= nil and hum.Health > 0
 	local name = State.boat
 	if not boatNeed then
 		local ourBoat = findOurBoat(name)
 		if ourBoat then
-			local seat = hum.SeatPart
-			if State.sitInBoat and seat and seat:IsDescendantOf(ourBoat) then
-				State.boatStatus = "Sitting in " .. name .. " at the Dock"
-			else
-				State.boatStatus = name .. " spawned at the Dock"
+			if alive and State.sitInBoat then
+				local seat = hum.SeatPart
+				if seat and seat:IsDescendantOf(ourBoat) then
+					State.boatStatus = "Sitting in " .. name .. " at the Dock"
+					if not State.running then
+						State.action = "Boat: sitting in " .. name
+					end
+					if not boatSitPrinted then
+						boatSitPrinted = true
+						print("[TycoonAuto] sitting in " .. name)
+					end
+					return
+				end
 			end
-			return
-		elseif os.clock() - boatSpawnedAt > 10 then
-			-- The boat was removed later: spawn it again.
-			boatNeed = true
-		else
-			-- Right after the spawn: do not spawn it again in a loop. Toggle the switch to retry.
-			State.boatStatus = name .. " is gone. Turn Auto Spawn Boats off and on to spawn it again."
+			State.boatStatus = name .. " spawned at the Dock"
 			return
 		end
+		-- The boat was destroyed (or removed): spawn it again at once, dead or alive.
+		boatNeed = true
+		State.boatStatus = name .. " was destroyed. Spawning it again..."
 	end
 	if State.rebirthing then
 		State.boatStatus = "Waiting for Rebirth..."
@@ -2815,39 +2855,20 @@ local function boatTick()
 	local ok, err = spawnBoatNow(ty, name)
 	if ok then
 		boatNeed = false
-		boatRetryAt = 0
+		boatRetryAt = os.clock() + BOAT_RESPAWN_MIN
 		boatLastError = nil
+		boatSitPrinted = false
 		State.boatStatus = name .. " spawned at the Dock"
 		if not State.running then
 			State.action = "Boat: " .. name .. " spawned"
 		end
 		print("[TycoonAuto] spawned boat " .. name)
-		boatSpawnedAt = os.clock()
-		if State.sitInBoat then
-			-- Keep Sitting in the Boat: wait for the game to seat the character in the new boat
-			-- and stay in the seat (do not jump out and go back to the dock).
-			local seated = false
-			local t0 = os.clock()
-			while os.clock() - t0 < 6 do
-				local char2, _, hum2 = getChar()
-				if not char2 then
-					break
-				end
-				local boat2 = findOurBoat(name)
-				if hum2 and hum2.SeatPart and boat2 and hum2.SeatPart:IsDescendantOf(boat2) then
-					seated = true
-					break
-				end
-				task.wait(0.1)
-			end
-			if seated then
-				State.boatStatus = "Sitting in " .. name .. " at the Dock"
-				if not State.running then
-					State.action = "Boat: sitting in " .. name
-				end
-				print("[TycoonAuto] sitting in " .. name)
-			end
-		else
+		-- A destroyed boat sets boatNeed at once through this signal.
+		watchBoat(findOurBoat(name))
+		-- Keep Sitting in the Boat: the resting branch of boatTick waits for the game to seat the
+		-- character and shows "Sitting in X at the Dock"; it does not jump out. With the toggle
+		-- off, leave the seat and stand on the dock.
+		if not State.sitInBoat then
 			exitBoatToDock(ty, name)
 		end
 	else
