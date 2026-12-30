@@ -110,6 +110,8 @@ local State = {
 	shieldOff = saved.shieldOff ~= false, -- Auto Help tab: turn the base shield off while Auto Spawn Boats or Auto Buy Dock is on
 	shieldStatus = "Off", -- Auto Help tab: what the shield toggle is doing (or why it waits)
 	autoResetDowned = saved.autoResetDowned ~= false, -- Auto Help tab: reset the character at once when downed
+	autoKillHelp = saved.autoKillHelp == true, -- Auto Boat Help tab: after respawn, teleport far from the base and out of the shield
+	killHelpStatus = "Off", -- Auto Boat Help tab: what Auto Kill Help is doing
 	rebirthing = false, -- a RequestRebirth call is in progress
 	action = "Idle",
 	destroyed = false,
@@ -1534,6 +1536,7 @@ local buyDropdown, speedSlider
 local cashPara, pendingPara, buttonsPara, doingPara
 local toggleBoat, toggleSit, toggleDock, boatDropdown, boatStatusPara
 local toggleShield, shieldStatusPara, toggleResetDowned
+local toggleKillHelp, killHelpStatusPara
 local currentBoat = State.boat
 
 -- Setters: change State, save the choice, and move the matching widget.
@@ -1667,6 +1670,24 @@ local function setAutoResetDowned(on)
 	if toggleResetDowned and not syncing then
 		syncing = true
 		pcall(toggleResetDowned.Set, toggleResetDowned, on)
+		syncing = false
+	end
+end
+
+-- Auto Kill Help: teleport the character out of the base shield and far from the base. The
+-- game removes the spawn protection (ForceField and ForceFieldCustom) when the character is far
+-- from the base. While it is on, the character waits at the far spot, so the Auto Farm pauses.
+-- The kill help logic is below (killHelpTick).
+local function setKillHelp(on)
+	on = on and true or false
+	State.autoKillHelp = on
+	saved.autoKillHelp = on
+	if not on then
+		State.killHelpStatus = "Off"
+	end
+	if toggleKillHelp and not syncing then
+		syncing = true
+		pcall(toggleKillHelp.Set, toggleKillHelp, on)
 		syncing = false
 	end
 end
@@ -1907,6 +1928,21 @@ boatStatusPara = help:Paragraph({ Title = "Boat status", Desc = "Off" })
 
 shieldStatusPara = help:Paragraph({ Title = "Shield status", Desc = "Off" })
 
+help:Section({ Title = "Auto Kill Help" })
+
+toggleKillHelp = help:Toggle({
+	Title = "Teleport Far From Base After Death",
+	Desc = "After you respawn, teleport out of the shield and far from the base, so the spawn protection goes away fast. When downed, resets the character, then teleports to the same spot after respawn. Auto Farm pauses while it is on",
+	Value = State.autoKillHelp,
+	Callback = function(v)
+		if not syncing then
+			setKillHelp(v)
+		end
+	end,
+})
+
+killHelpStatusPara = help:Paragraph({ Title = "Kill help status", Desc = "Off" })
+
 
 ---------------------------------------------------------------------------
 -- Live status
@@ -1914,6 +1950,7 @@ shieldStatusPara = help:Paragraph({ Title = "Shield status", Desc = "Off" })
 
 local lastRefresh = 0
 local lastCash, lastPending, lastButtons, lastDoing, lastBoatStatus, lastShieldStatus = "", "", "", "", "Off", "Off"
+local lastKillHelpStatus = "Off"
 conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 	local now = os.clock()
 	if now - lastRefresh < 0.15 then
@@ -1959,6 +1996,10 @@ conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 		lastShieldStatus = State.shieldStatus
 		shieldStatusPara:SetDesc(State.shieldStatus)
 	end
+	if State.killHelpStatus ~= lastKillHelpStatus then
+		lastKillHelpStatus = State.killHelpStatus
+		killHelpStatusPara:SetDesc(State.killHelpStatus)
+	end
 end)
 
 local function destroy()
@@ -1994,6 +2035,7 @@ getgenv().TycoonAutoUI = {
 	setAutoDock = setAutoDock,
 	setShieldOff = setShieldOff,
 	setAutoResetDowned = setAutoResetDowned,
+	setKillHelp = setKillHelp,
 	setBoat = setBoat,
 	state = State,
 }
@@ -2402,6 +2444,147 @@ local function downedCheck()
 		end
 	end
 	hum.Health = 0
+end
+
+---------------------------------------------------------------------------
+-- Auto Kill Help (Auto Boat Help tab)
+---------------------------------------------------------------------------
+
+-- A fresh character has the game's spawn protection: ForceField (invisible) and
+-- ForceFieldCustom (the bubble). In the base they stay for about 20 s; far from the base the
+-- server removes both in less than 1 s (checked in game). With the toggle on, the character
+-- is teleported to one far ground spot: outside every base shield dome, about 1000 studs from
+-- the own base dome centre (the dome radius is 580), not on water or ice. The spot is found
+-- once for the own base and is the same after every respawn. When downed, the character is
+-- reset at once (same as Reset Character When Downed: Hold X - Give Up); after the respawn
+-- the new character is teleported to the same spot again. The Auto Farm cycle pauses while
+-- the toggle is on. Runs in the Auto Respawn loop (every 0.08 s).
+local KILL_HELP_DISTS = { 1000, 1100, 1200, 900, 1300, 1400 } -- studs from the base dome centre, first good one wins
+local KILL_HELP_STEP = 15 -- direction step in degrees for the spot search
+local KILL_HELP_DOME_MARGIN = 120 -- studs between the spot and every base dome edge
+local killHelpSpotCache, killHelpSpotKey = nil, nil
+local killHelpChar, killHelpResetChar = nil, nil
+
+-- The far spot for the own base (cached; nil when no good ground was found).
+local function killHelpSpot(ty)
+	local ess = ty:FindFirstChild("Essentials")
+	local shield = ess and ess:FindFirstChild("Shield")
+	local dome = shield and shield:FindFirstChild("Dome")
+	local base = ty:FindFirstChild("MainPart")
+	local center = dome and dome.Position or (base and base.Position)
+	if not center then
+		return nil
+	end
+	local key = string.format("%d,%d,%d", math.floor(center.X), math.floor(center.Y), math.floor(center.Z))
+	if killHelpSpotCache and killHelpSpotKey == key then
+		return killHelpSpotCache
+	end
+	local domes = {}
+	local root = workspace:FindFirstChild("Tycoon")
+	root = root and root:FindFirstChild("Tycoons")
+	if root then
+		for _, other in ipairs(root:GetChildren()) do
+			local oess = other:FindFirstChild("Essentials")
+			local oshield = oess and oess:FindFirstChild("Shield")
+			local odome = oshield and oshield:FindFirstChild("Dome")
+			local obase = other:FindFirstChild("MainPart")
+			local oc = odome and odome.Position or (obase and obase.Position)
+			if oc then
+				local radius = odome and math.max(odome.Size.X, odome.Size.Z) / 2 or 300
+				domes[#domes + 1] = { pos = oc, radius = radius }
+			end
+		end
+	end
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Exclude
+	if lp.Character then
+		rp.FilterDescendantsInstances = { lp.Character }
+	end
+	local spot = nil
+	for _, dist in ipairs(KILL_HELP_DISTS) do
+		for i = 0, math.floor(360 / KILL_HELP_STEP) - 1 do
+			local ang = math.rad(i * KILL_HELP_STEP)
+			local x = center.X + math.cos(ang) * dist
+			local z = center.Z + math.sin(ang) * dist
+			local hit = workspace:Raycast(Vector3.new(x, 800, z), Vector3.new(0, -1600, 0), rp)
+			if hit and hit.Material ~= Enum.Material.Water and hit.Material ~= Enum.Material.ForceField then
+				local nm = hit.Instance.Name:lower()
+				local ok = not (nm:find("water") or nm:find("ice"))
+				if ok then
+					for _, d in ipairs(domes) do
+						if Vector3.new(x - d.pos.X, 0, z - d.pos.Z).Magnitude < d.radius + KILL_HELP_DOME_MARGIN then
+							ok = false
+							break
+						end
+					end
+				end
+				if ok then
+					spot = Vector3.new(x, hit.Position.Y + 4, z)
+					break
+				end
+			end
+		end
+		if spot then
+			break
+		end
+	end
+	if spot then
+		killHelpSpotCache, killHelpSpotKey = spot, key
+	end
+	return spot
+end
+
+local function killHelpTick()
+	if not State.autoKillHelp then
+		State.killHelpStatus = "Off"
+		killHelpChar, killHelpResetChar = nil, nil
+		return
+	end
+	local char = lp.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not char or not hum or hum.Health <= 0 then
+		State.killHelpStatus = "Waiting for respawn..."
+		return
+	end
+	-- Downed: reset at once (Hold X - Give Up), then the respawn + teleport below runs.
+	if char:GetAttribute("Downed") == true then
+		if killHelpResetChar ~= char then
+			killHelpResetChar = char
+			print("[TycoonAuto] kill help: downed, reset character")
+		end
+		State.killHelpStatus = "Downed: resetting character..."
+		hum.Health = 0
+		return
+	end
+	local ty = getTycoon()
+	local spot = ty and killHelpSpot(ty)
+	if not spot then
+		State.killHelpStatus = "No far spot found."
+		return
+	end
+	local spotText = string.format("(%d, %d, %d)", math.floor(spot.X), math.floor(spot.Y), math.floor(spot.Z))
+	if killHelpChar == char then
+		State.killHelpStatus = "Far from the base at " .. spotText
+		if State.running then
+			State.action = "Auto Kill Help: far from the base"
+		end
+		return
+	end
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if not hrp then
+		return
+	end
+	if hum.SeatPart then
+		hum.Sit = false
+	end
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.CFrame = CFrame.new(spot)
+	killHelpChar = char
+	State.killHelpStatus = "Teleported far from the base at " .. spotText
+	if State.running then
+		State.action = "Auto Kill Help: far from the base"
+	end
+	print("[TycoonAuto] kill help: teleported far from the base at " .. spotText)
 end
 
 ---------------------------------------------------------------------------
@@ -2912,8 +3095,9 @@ end
 local function main()
 	State.lastBuyAt = os.clock()
 	while not State.destroyed do
-		-- Auto Spawn Boats holds the character at the Dock, so the Auto Farm cycle waits.
-		if not State.running or State.autoBoat then
+		-- Auto Spawn Boats holds the character at the Dock and Auto Kill Help holds it far from
+		-- the base, so the Auto Farm cycle waits.
+		if not State.running or State.autoBoat or State.autoKillHelp then
 			task.wait(0.15)
 		else
 			local ok, err = pcall(cycle)
@@ -2929,12 +3113,13 @@ end
 
 task.spawn(main)
 
--- Auto Respawn and Reset Character When Downed have their own loop, so a long walk or pump
--- does not delay them.
+-- Auto Respawn, Reset Character When Downed and Auto Kill Help have their own loop, so a
+-- long walk or pump does not delay them.
 task.spawn(function()
 	while not State.destroyed do
 		pcall(respawnCheck)
 		pcall(downedCheck)
+		pcall(killHelpTick)
 		task.wait(0.08)
 	end
 end)
