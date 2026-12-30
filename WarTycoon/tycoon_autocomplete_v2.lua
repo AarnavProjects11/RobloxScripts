@@ -1,7 +1,7 @@
 --[[
 	War Tycoon - base auto-complete script with GUI (placeId 4639625707) - v2
 	v2: panel built with WindUI (https://github.com/Footagesus/WindUI). It has two tabs:
-	"Auto Farm" (all controls and status) and "Auto Help" (how to use the panel).
+	"Auto Farm" (all controls and status) and "Auto Boat Help" (boat toggles, boat status and shield options).
 	The old script (tycoon_autocomplete.lua) stays as it is; this file is the v2 copy.
 	Built from the earlier session's reversed findings:
 
@@ -1832,9 +1832,9 @@ doingPara = farm:Paragraph({ Title = "Doing", Desc = "Idle" })
 -- Tab: Auto Help
 ---------------------------------------------------------------------------
 
-local help = Window:Tab({ Title = "Auto Help", Icon = "circle-help" })
+local help = Window:Tab({ Title = "Auto Boat Help", Icon = "circle-help" })
 
-help:Section({ Title = "Auto Help" })
+help:Section({ Title = "Auto Boat Help" })
 
 toggleBoat = help:Toggle({
 	Title = "Auto Spawn Boats",
@@ -1907,76 +1907,6 @@ boatStatusPara = help:Paragraph({ Title = "Boat status", Desc = "Off" })
 
 shieldStatusPara = help:Paragraph({ Title = "Shield status", Desc = "Off" })
 
-help:Section({ Title = "How to use" })
-
-help:Paragraph({
-	Title = "Auto Spawn Boats",
-	Desc = "Turn it on and pick a Boat. The script teleports to the Dock boat spawner and spawns that boat. Then it jumps out of the boat and stands on the dock. With Keep Sitting in the Boat on, it stays in the seat instead. After death it respawns, teleports back and spawns the boat again. If the boat is destroyed, the script spawns it again at once, even while you are dead. Pick a boat you own. Your base must have Dock Path. A new base after a Rebirth has no Dock Path until the button is bought.",
-})
-help:Paragraph({
-	Title = "Keep Sitting in the Boat",
-	Desc = "When it is on, after Auto Spawn Boats spawns the boat the script waits for the game to seat you in the boat and stays in the seat. Turn it off to jump out and stand on the dock again.",
-})
-help:Paragraph({
-	Title = "Auto Buy Dock",
-	Desc = "Turns Auto Complete on, but buys only the boat dock buttons: Dock Path, ship, hovercraft and submarine docks. It earns Cash until a dock button can be bought. Turn Auto Complete off to stop it.",
-})
-help:Paragraph({
-	Title = "Turn Off Shield with Auto Help",
-	Desc = "When it is on, the script turns your base shield off while Auto Spawn Boats or Auto Buy Dock is on. It presses the Shield Generator prompt (Disable Shield). Turn the switch off to keep your shield on. The script never turns the shield back on.",
-})
-help:Paragraph({
-	Title = "Reset Character When Downed",
-	Desc = "When you are downed, the script resets your character at once. This is the same as Hold X - Give Up. It does not buy a Revive. Auto Respawn then skips the death screen if it is on.",
-})
-help:Paragraph({
-	Title = "1. Auto Complete",
-	Desc = "Turn it on. The script buys buttons, collects cash, pumps the pumps and upgrades them.",
-})
-help:Paragraph({
-	Title = "2. Buy Method",
-	Desc = "Stand: buys fast from one spot. Teleport: jumps to each button. Walk: walks the base.",
-})
-help:Paragraph({
-	Title = "3. Walk Speed",
-	Desc = "Drag the slider from 1 to 1000. The speed stays after you respawn.",
-})
-help:Paragraph({
-	Title = "4. Auto Rebirth",
-	Desc = "When the base is complete, the script earns the Rebirth cost and calls Rebirth.",
-})
-help:Paragraph({
-	Title = "5. Auto Respawn",
-	Desc = "After death, the script presses SKIP on the kill screen at once.",
-})
-help:Paragraph({
-	Title = "6. Auto Repair",
-	Desc = "When a generator breaks and Cash is enough, the script fixes it. Power Generator first.",
-})
-
-help:Section({ Title = "Status rows" })
-
-help:Paragraph({ Title = "Cash", Desc = "Money in your wallet." })
-help:Paragraph({
-	Title = "Pending",
-	Desc = "Cash waiting in collectors. The script touches collectors to take it.",
-})
-help:Paragraph({
-	Title = "Buttons",
-	Desc = "Buttons you can buy now / buttons still left to buy.",
-})
-help:Paragraph({ Title = "Doing", Desc = "What the script is doing right now." })
-
-help:Section({ Title = "Panel" })
-
-help:Paragraph({
-	Title = "Hide / show",
-	Desc = "Press LeftControl to hide or show the window.",
-})
-help:Paragraph({
-	Title = "Save",
-	Desc = "Switches, Buy Method, Walk Speed, Boat, Auto Spawn Boats, Keep Sitting in the Boat, Auto Buy Dock, Turn Off Shield and Reset Character When Downed are saved. They stay after a reload.",
-})
 
 ---------------------------------------------------------------------------
 -- Live status
