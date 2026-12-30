@@ -586,3 +586,31 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   vehicle coasted and stopped at (817, 143, -2496) (no teleport by the script), status
   "Off". Re-check after the last reload: spawn 1.04 s, driving status 3.00 s, moved 50.2
   studs. Tank path (TankController) not tested live (test account owns only MRZR Buggy).
+
+## Player ESP (Misc tab, "Player ESP" section)
+
+- New section "Player ESP" in the Misc tab (below the Cosmic Fragment ESP row): toggle "Player
+  ESP" (saved `TycoonAutoSaved.espPlayers`, default OFF, `TycoonAutoUI.setPlayerEsp`) and row
+  "Player ESP status". Made from the user's reference `esp.lua` (Voxel Wars ESP: Drawing
+  library boxes, health bar, text with name, distance and health, RenderStepped loop).
+- Drawing: `Drawing.new("Square")` box (outline, Thickness 1), black backdrop square and
+  health bar square (green > 60 %, yellow > 30 %, red below), `Drawing.new("Text")` size 14,
+  centered, outlined. 4 drawing objects per player model, kept in `PE.sets[model]`; the
+  RenderStepped connection is `PE.conn` (only while the toggle is on).
+- Targets: every player except the local player whose Character has a Humanoid with
+  Health > 0 and a HumanoidRootPart. Box from `character:GetBoundingBox()`, top/bottom +
+  0.15 studs, width = height * 0.55, `WorldToViewportPoint` (hidden when behind the camera or
+  off screen). Colours: same team = blue (90,150,255), other team = red (255,80,80), no team
+  = white (235,235,235). Text: `"<DisplayName> [<dist>m] <health>"` - the player's
+  DisplayName, NOT the username (e.g. username GreenmagicSharky -> "GreenmagicFoxy").
+- Off / script destroyed (`PE.stop`, also called from `destroy()`): the connection is
+  disconnected and every drawing object is removed (`:Remove()`). Status: "N players shown",
+  "No living players on screen", "Drawing library not available in this executor." (no
+  Drawing global), "Off".
+- Checked live 2026-12-30 (client 7032, placeId 4639625707, Drawing available): toggle on ->
+  status "2 players shown", 8 drawing objects (2 players x 4), text objects visible and
+  reading "GreenmagicFoxy [6108m] 225" and "eJoxhn [8195m] 200" (DisplayNames). Camera
+  pointed at the sky -> "No living players on screen"; back -> "2 players shown". Toggle off
+  -> status "Off", the drawing object is removed (properties nil). Panel texts include
+  "Player ESP" and "Player ESP status". Saved state restored: espPlayers off, running off
+  (the user's own state). The section was not viewed on screen.
