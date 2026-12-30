@@ -259,3 +259,28 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   normal buying at once (Medkit Giver, MP5 Giver, G3 Rifle Giver, VSS Vintorez Giver, ...).
 - Verified earlier in base Delta (client 24156): FireServer spawns/replaces the boat; respawn
   via Auto Respawn took ~0.5 s.
+
+## Turn Off Shield with Auto Help (Auto Help tab)
+
+- Toggle "Turn Off Shield with Auto Help" (saved `TycoonAutoSaved.shieldOff`, default ON,
+  `TycoonAutoUI.setShieldOff`). It sits below "Auto Buy Dock" and above the "Boat" dropdown.
+  Paragraph "Shield status" shows what it does now.
+- While the toggle is ON and Auto Spawn Boats or Auto Buy Dock is ON, the script turns the base
+  shield off. It never turns the shield back on and never repairs it.
+- The base shield is the bought object `ty.PurchasedObjects["Base Shield"]`; its `Generator`
+  holds the ProximityPrompt `Prompt.Generator` (MaxActivationDistance 7). `ActionText` shows
+  the current action: "Repair $25,000" (broken, shield off), "Enable Shield" (off) or
+  "Disable Shield" (on). The `ty` attribute `ShieldActive` tells if the shield is on.
+  `fireproximityprompt(prompt)` works; the server checks the distance, so the character must
+  stand at the prompt. Repair costs $25,000 Cash; the script does not repair.
+- `shieldTick` (own loop, every 0.3 s): toggle off -> status "Off (the shield is not changed)";
+  no Auto Help on -> "Base shield is on/off. Waiting for Auto Help."; no Base Shield ->
+  "Base Shield is not in your base."; shield already off -> "Base shield is off."; else
+  teleport the HRP to `prompt.Parent.Position + (0,3,0)`, wait 0.25 s, fire the prompt, wait
+  for `ShieldActive` to be false (up to 1.5 s), teleport the character back -> "Base shield
+  turned off." Prompt not ready / on cooldown -> retry in 1 s.
+- Checked live 2026-12-30 (client 7032, base Charlie): toggle off + Auto Spawn Boats on +
+  shield on -> shield stayed on for 5 s, status "Off (the shield is not changed)". Toggle on
+  -> character went to the generator, prompt "Disable Shield" fired, ShieldActive=false,
+  status "Base shield turned off." then "Base shield is off.", character back at its old
+  spot (0.0 studs away), shield stayed off 3 s later.
