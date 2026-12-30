@@ -452,3 +452,67 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   CosmicFragment_43 (y = 379) did not claim on the first try (retry after 2 s); a manual
   try at CosmicFragment_59 claimed in 0.8 s. Saved state restored: Auto Complete on, Auto
   Collect off, ESP off (buyMode was set to walk by the user during the session).
+
+## Auto Vehicle Help (Auto Vehicle Help tab)
+
+- New tab "Auto Vehicle Help" (icon "car"), section "Auto Vehicle Help", after the Misc
+  tab. It has the same options as the Auto Boat Help tab, for ground vehicles:
+  - toggle "Auto Spawn Vehicles" (saved `TycoonAutoSaved.autoVehicle`, default OFF,
+    `TycoonAutoUI.setAutoVehicle`)
+  - toggle "Keep Sitting in the Vehicle" (saved `vehicleSit`, default ON, `setVehicleSit`)
+  - toggle "Auto Buy Garage" (saved `autoGarage`, default OFF, `setAutoGarage`): Auto Farm
+    that turns Auto Complete on and buys only vehicle/garage buttons (`isVehicleButton`: name
+    contains "vehicle" or "garage", not "giver" or "gunship"; e.g. VehicleGarageUpgrade1,
+    TankGarageUpgrade1, Factory Land Vehicles; Dock Path / Naval Ships are not matched)
+  - toggle "Turn Off Shield with Auto Help" (same saved flag `shieldOff` as the boat tab;
+    both toggles stay in sync)
+  - toggle "Reset Character When Downed" (same saved flag `autoResetDowned` as the boat tab;
+    both toggles stay in sync)
+  - dropdown "Vehicle" (saved `vehicle`, default "MRZR Buggy")
+  - paragraphs "Vehicle status" and "Shield status"
+- Ground vehicle facts (live research, client 7032): `ReplicatedStorage.Configurations.
+  Content.MountSpawnerContent` categories StarterVehicle (7), Vehicle (21), Tank (38),
+  StorageConfigs (3 KamAZ) with attribute `PartResourceType == "Land"` give 69 vehicle
+  names; Hovercraft is a separate category and is not in the list. `MountService.RE.
+  SpawnMount:FireServer(name)` spawns the vehicle in `Workspace["Game Systems"]["Vehicle
+  Workspace"]` (tanks in "Tank Workspace"), attributes Owner = player name, MountType =
+  Vehicle/Tank, DespawnAt = spawn + 300 s. It replaces an older vehicle of the player; the
+  game does NOT auto-respawn it after Destroy. No distance check (works from far away).
+  The garage part: `ty.PurchasedObjects.VehicleGarageUpgrade1.Spawner.SpawnPos` (-2319,
+  145, -2927 for base Alpha). Without the garage the server ignores SpawnMount.
+- Seating: the game does not auto-seat for vehicles. The vehicle has a VehicleSeat
+  `DriveSeat` with a ProximityPrompt "Drive" (hold 0.5, distance 6). Teleport to
+  `DriveSeat.Position + (0, 3, 0)`, wait 0.25 s, `fireproximityprompt(prompt)` -> seated in
+  about 0.25-0.5 s.
+- Ownership: the `PlayerOwnsMount` RemoteFunction returns "Owned" / "Purchase" / "Gamepass"
+  / "Operation" / "Personal Level" / "Trading". The test account owns only `MRZR Buggy`
+  (ATV = Purchase -> refused).
+- Code: all vehicle help code is in the `VEH` table and the tab widgets in `vui`. This is
+  needed to stay under the 200 local register limit of the chunk: the first version failed
+  to load with "Out of local registers ... exceeded limit 200". `VEH.tick` runs in its own
+  loop every 0.15 s; the Auto Farm main loop pauses while Auto Spawn Vehicles is on and
+  shieldTick waits while Auto Spawn Vehicles or Auto Buy Garage is on (same as boats).
+  Fields/functions: VEH.need, VEH.spawnedName, VEH.refused/refusedWhy, VEH.watch
+  (Destroying + AncestryChanged on the spawned vehicle), VEH.spawnerOf, VEH.our,
+  VEH.driveSeatOf, VEH.seatInVehicle, VEH.spawnNow, VEH.tick.
+- Checked live 2026-12-30 (client 7032, base Alpha, Auto Farm off during the test):
+  Auto Spawn Vehicles on with MRZR Buggy -> vehicle in Vehicle Workspace at the garage
+  SpawnPos in 0.94 s -> seated in MRZR Buggy.DriveSeat at 2.73 s, status "Sitting in MRZR
+  Buggy at the Garage", prints "[TycoonAuto] spawned vehicle MRZR Buggy" and "[TycoonAuto]
+  sitting in MRZR Buggy". Destroy the vehicle while sitting -> new vehicle 2.71 s later and
+  seated at 4.47 s. Keep Sitting off -> character gets out (not seated), status "MRZR Buggy
+  spawned at the Garage"; on again -> seated again. Killed the character -> the new
+  character spawned the vehicle again (0.53 s) and sat in it, status "Sitting in MRZR Buggy
+  at the Garage". Vehicle picked = ATV -> no spawn, print "[TycoonAuto] vehicle ATV not
+  spawned: not owned", status "ATV: not owned. Pick a vehicle you own.". Off -> status
+  "Off". Auto Buy Garage on -> Auto Complete on, action "Auto Buy Garage: earning cash for
+  garage buttons"; off -> Auto Complete stays as it was. Shield and Reset toggles change
+  the same saved flags as the boat tab. User toggles restored after the test: Auto Complete
+  on, Auto Spawn Vehicles off, Keep Sitting on, Auto Buy Garage off, vehicle MRZR Buggy,
+  Shield off on, Reset Character When Downed on.
+- NOT checked: the tab was not viewed on screen. Two status-message tweaks came after the
+  live tests ("Checking <name>..." while the ownership remote call runs, and the "not
+  owned" reason stays in the status during the 5 s retry wait instead of showing "Spawning
+  ..."). The final file loaded on client 7032 with no errors ("GUI loaded"), then the
+  client moved to another place (placeId 17267897726, not War Tycoon), so those two
+  messages were not seen live.
