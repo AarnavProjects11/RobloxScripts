@@ -1,9 +1,10 @@
 --[[
 	War Tycoon - base auto-complete script with GUI (placeId 4639625707) - v2
-	v2: panel built with WindUI (https://github.com/Footagesus/WindUI). It has four tabs:
+	v2: panel built with WindUI (https://github.com/Footagesus/WindUI). It has five tabs:
 	"Auto Farm" (all controls and status), "Auto Boat Help" (boat toggles, boat status, shield
-	options, Auto Kill Help), "Auto Vehicle Help" (ground vehicle toggles, vehicle status and the
-	same options for ground vehicles) and "Misc" (Auto Collect and ESP for Cosmic Fragments).
+	options), "Auto Vehicle Help" (ground vehicle toggles, vehicle status and the same options
+	for ground vehicles), "Misc" (Auto Collect and ESP for Cosmic Fragments) and "Auto Kill
+	Help" (teleport after death: far from the base or a default place, or TP to a player).
 	The old script (tycoon_autocomplete.lua) stays as it is; this file is the v2 copy.
 	Built from the earlier session's reversed findings:
 
@@ -117,8 +118,11 @@ local State = {
 	shieldOff = saved.shieldOff ~= false, -- Auto Help tab: turn the base shield off while Auto Spawn Boats or Auto Buy Dock is on
 	shieldStatus = "Off", -- Auto Help tab: what the shield toggle is doing (or why it waits)
 	autoResetDowned = saved.autoResetDowned ~= false, -- Auto Help tab: reset the character at once when downed
-	autoKillHelp = saved.autoKillHelp == true, -- Auto Boat Help tab: after respawn, teleport far from the base and out of the shield
-	killHelpStatus = "Off", -- Auto Boat Help tab: what Auto Kill Help is doing
+	autoKillHelp = saved.autoKillHelp == true, -- Auto Kill Help tab: after respawn, teleport to the default place (far from the base when none is set)
+	tpPlayer = saved.tpPlayer == true, -- Auto Kill Help tab: TP to the chosen player after death (and stay with them) instead of the default place
+	tpPlayerName = (type(saved.tpPlayerName) == "string") and saved.tpPlayerName or "", -- Auto Kill Help tab: player to TP to
+	tpDefaultPlace = (type(saved.tpDefaultPlace) == "string") and saved.tpDefaultPlace or "", -- Auto Kill Help tab: "x, y, z" default place ("" = automatic far-from-base spot)
+	killHelpStatus = "Off", -- Auto Kill Help tab: what Auto Kill Help is doing
 	autoCollect = saved.autoCollect == true, -- Misc tab: teleport to every Cosmic Fragment and pick it up
 	collectStatus = "Off", -- Misc tab: what Auto Collect is doing
 	espFragments = saved.espFragments == true, -- Misc tab: highlight the Cosmic Fragments
@@ -1570,6 +1574,8 @@ local VEH = {
 	refused = nil, -- the last vehicle name that could not spawn, and why
 	refusedWhy = nil,
 	sitPrinted = false,
+	drivePrinted = false,
+	throttle = false, -- the script holds the gas of the game's vehicle controller right now
 	spawnedName = nil, -- the name of the vehicle this tab spawned last
 	watched = nil,
 	watchConns = {},
@@ -1644,10 +1650,12 @@ local buyDropdown, speedSlider
 local cashPara, pendingPara, buttonsPara, doingPara
 local toggleBoat, toggleSit, toggleDock, boatDropdown, boatStatusPara
 local toggleShield, shieldStatusPara, toggleResetDowned
-local toggleKillHelp, killHelpStatusPara
 local toggleCollect, collectStatusPara, toggleEsp, espStatusPara
 local currentBoat = State.boat
 local vui = { lastStatus = "Off" } -- Auto Vehicle Help tab widgets
+-- Auto Kill Help tab widgets and state. redo: teleport again now; followAt: next follow-TP
+-- time; lastList: the player names the Player dropdown shows now.
+local kui = { redo = false, followAt = 0, lastList = "", lastStatus = "Off", FOLLOW_DIST = 12, FOLLOW_GAP = 0.25 }
 
 -- Setters: change State, save the choice, and move the matching widget.
 
@@ -1850,20 +1858,116 @@ local function setAutoResetDowned(on)
 	end
 end
 
--- Auto Kill Help: teleport the character out of the base shield and far from the base. The
--- game removes the spawn protection (ForceField and ForceFieldCustom) when the character is far
--- from the base. While it is on, the character waits at the far spot, so the Auto Farm pauses.
--- The kill help logic is below (killHelpTick).
+-- Auto Kill Help (Auto Kill Help tab): after death, teleport the character away. With TP to
+-- Player off, it goes to the default place: the place typed in the panel ("x, y, z"), or the
+-- automatic far-from-base spot (outside every base shield) when the field is empty. With TP to
+-- Player on, it goes to the chosen player and stays with them. The game removes the spawn
+-- protection (ForceField and ForceFieldCustom) when the character is far from the base. While
+-- Auto Kill Help or TP to Player is on, the Auto Farm cycle pauses. The logic is below
+-- (killHelpTick).
 local function setKillHelp(on)
 	on = on and true or false
 	State.autoKillHelp = on
 	saved.autoKillHelp = on
-	if not on then
+	kui.redo = true
+	if not on and not State.tpPlayer then
 		State.killHelpStatus = "Off"
 	end
-	if toggleKillHelp and not syncing then
+	if kui.toggle and not syncing then
 		syncing = true
-		pcall(toggleKillHelp.Set, toggleKillHelp, on)
+		pcall(kui.toggle.Set, kui.toggle, on)
+		syncing = false
+	end
+end
+
+-- Other players in the server, sorted by name.
+kui.names = function()
+	local out = {}
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= lp then
+			out[#out + 1] = pl.Name
+		end
+	end
+	table.sort(out)
+	return out
+end
+
+-- The chosen player when still in the server, else the first other player ("" if alone).
+kui.pickTarget = function(list)
+	if table.find(list, State.tpPlayerName) then
+		return State.tpPlayerName
+	end
+	if #list > 0 then
+		return list[1]
+	end
+	return ""
+end
+
+-- TP to Player: on = teleport to the chosen player after death and stay with them; off = the
+-- default place. The teleport runs at once when the toggle changes.
+kui.setTpPlayer = function(on)
+	on = on and true or false
+	State.tpPlayer = on
+	saved.tpPlayer = on
+	kui.redo = true
+	if not on and not State.autoKillHelp then
+		State.killHelpStatus = "Off"
+	end
+	if kui.tp and not syncing then
+		syncing = true
+		pcall(kui.tp.Set, kui.tp, on)
+		syncing = false
+	end
+end
+
+-- Player to TP to (dropdown choice).
+kui.setTpTarget = function(name)
+	if type(name) ~= "string" or name == "" then
+		return
+	end
+	State.tpPlayerName = name
+	saved.tpPlayerName = name
+	kui.redo = true
+end
+
+-- Default place: "x, y, z". Empty text = the automatic far-from-base spot.
+kui.setTpDefault = function(text)
+	text = string.gsub(tostring(text or ""), "^%s+", "")
+	text = string.gsub(text, "%s+$", "")
+	if text == "" then
+		State.tpDefaultPlace = ""
+		saved.tpDefaultPlace = ""
+		kui.redo = true
+		return
+	end
+	local x, y, z = string.match(text, "^([%-%d%.]+)[%s,]+([%-%d%.]+)[%s,]+([%-%d%.]+)$")
+	x, y, z = tonumber(x), tonumber(y), tonumber(z)
+	if not x or not y or not z then
+		-- Not three numbers: keep the text in the field (the status tells what is wrong) and
+		-- use the far-from-base spot.
+		State.tpDefaultPlace = text
+		saved.tpDefaultPlace = text
+		kui.redo = true
+		return
+	end
+	State.tpDefaultPlace = string.format("%d, %d, %d", math.floor(x), math.floor(y), math.floor(z))
+	saved.tpDefaultPlace = State.tpDefaultPlace
+	kui.redo = true
+end
+
+-- Button in the Auto Kill Help tab: put the character's current position into Default Place.
+kui.useMyPos = function()
+	local _, hrp = getChar()
+	if not hrp then
+		State.killHelpStatus = "No character position."
+		return
+	end
+	local p = hrp.Position
+	local text = string.format("%d, %d, %d", math.floor(p.X), math.floor(p.Y), math.floor(p.Z))
+	kui.setTpDefault(text)
+	if kui.place and not syncing then
+		syncing = true
+		pcall(kui.place.Set, kui.place, text)
 		syncing = false
 	end
 end
@@ -2154,21 +2258,6 @@ boatStatusPara = help:Paragraph({ Title = "Boat status", Desc = "Off" })
 
 shieldStatusPara = help:Paragraph({ Title = "Shield status", Desc = "Off" })
 
-help:Section({ Title = "Auto Kill Help" })
-
-toggleKillHelp = help:Toggle({
-	Title = "Teleport Far From Base After Death",
-	Desc = "After you respawn, teleport out of the shield and far from the base, so the spawn protection goes away fast. When downed, resets the character, then teleports to the same spot after respawn. Auto Farm pauses while it is on",
-	Value = State.autoKillHelp,
-	Callback = function(v)
-		if not syncing then
-			setKillHelp(v)
-		end
-	end,
-})
-
-killHelpStatusPara = help:Paragraph({ Title = "Kill help status", Desc = "Off" })
-
 ---------------------------------------------------------------------------
 -- Tab: Misc
 ---------------------------------------------------------------------------
@@ -2213,7 +2302,7 @@ vui.tab:Section({ Title = "Auto Vehicle Help" })
 
 vui.auto = vui.tab:Toggle({
 	Title = "Auto Spawn Vehicles",
-	Desc = "Go to the Vehicle Garage and spawn the chosen ground vehicle. Spawns it again after respawn or when it is destroyed",
+	Desc = "Go to the Vehicle Garage and spawn the chosen ground vehicle. Spawns it again after respawn or when it is destroyed. With Keep Sitting on, the character sits in it and drives it forward",
 	Value = State.autoVehicle,
 	Callback = function(v)
 		if not syncing then
@@ -2224,7 +2313,7 @@ vui.auto = vui.tab:Toggle({
 
 vui.sit = vui.tab:Toggle({
 	Title = "Keep Sitting in the Vehicle",
-	Desc = "After Auto Spawn Vehicles spawns the vehicle, sit in the driver seat and stay there. Turn it off to get out and stand next to the vehicle",
+	Desc = "After Auto Spawn Vehicles spawns the vehicle, sit in the driver seat and drive it forward (real driving with the gas of the game's vehicle, no teleporting). Turn it off to get out and stand next to the vehicle",
 	Value = State.vehicleSit,
 	Callback = function(v)
 		if not syncing then
@@ -2282,6 +2371,75 @@ vui.status = vui.tab:Paragraph({ Title = "Vehicle status", Desc = "Off" })
 
 vui.shieldStatus = vui.tab:Paragraph({ Title = "Shield status", Desc = "Off" })
 
+---------------------------------------------------------------------------
+-- Tab: Auto Kill Help
+---------------------------------------------------------------------------
+
+kui.tab = Window:Tab({ Title = "Auto Kill Help", Icon = "skull" })
+
+kui.tab:Section({ Title = "Auto Kill Help" })
+
+kui.toggle = kui.tab:Toggle({
+	Title = "Teleport Far From Base After Death",
+	Desc = "After you respawn, teleport out of the shield, so the spawn protection goes away fast. When downed, resets the character, then teleports again after respawn. It teleports to the default place below, or to the chosen player when TP to Player is on. Auto Farm pauses while it is on",
+	Value = State.autoKillHelp,
+	Callback = function(v)
+		if not syncing then
+			setKillHelp(v)
+		end
+	end,
+})
+
+kui.tp = kui.tab:Toggle({
+	Title = "TP to Player",
+	Desc = "Keep teleporting to the chosen player after every death, and stay with them. When it is off, the character teleports to the default place",
+	Value = State.tpPlayer,
+	Callback = function(v)
+		if not syncing then
+			kui.setTpPlayer(v)
+		end
+	end,
+})
+
+kui.playerNames = kui.names()
+kui.lastList = table.concat(kui.playerNames, ",")
+
+kui.player = kui.tab:Dropdown({
+	Title = "Player",
+	Desc = "Player to teleport to when TP to Player is on",
+	Values = kui.playerNames,
+	Value = kui.pickTarget(kui.playerNames),
+	Callback = function(choice)
+		if not syncing and type(choice) == "string" then
+			kui.setTpTarget(choice)
+		end
+	end,
+})
+
+kui.place = kui.tab:Input({
+	Title = "Default Place",
+	Desc = "Where to teleport after death when TP to Player is off: x, y, z. Leave it empty for the far spot outside the base shield",
+	Placeholder = "x, y, z (empty = far from base)",
+	Value = State.tpDefaultPlace,
+	Callback = function(text)
+		if not syncing and text ~= State.tpDefaultPlace then
+			kui.setTpDefault(text)
+		end
+	end,
+})
+
+kui.tab:Button({
+	Title = "Use My Position",
+	Desc = "Put your current position into Default Place",
+	Callback = function()
+		if not syncing then
+			kui.useMyPos()
+		end
+	end,
+})
+
+kui.status = kui.tab:Paragraph({ Title = "Kill help status", Desc = "Off" })
+
 
 ---------------------------------------------------------------------------
 -- Live status
@@ -2289,7 +2447,6 @@ vui.shieldStatus = vui.tab:Paragraph({ Title = "Shield status", Desc = "Off" })
 
 local lastRefresh = 0
 local lastCash, lastPending, lastButtons, lastDoing, lastBoatStatus, lastShieldStatus = "", "", "", "", "Off", "Off"
-local lastKillHelpStatus = "Off"
 local lastCollectStatus, lastEspStatus = "Off", "Off"
 conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 	local now = os.clock()
@@ -2341,9 +2498,16 @@ conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 		vui.lastStatus = State.vehicleStatus
 		vui.status:SetDesc(State.vehicleStatus)
 	end
-	if State.killHelpStatus ~= lastKillHelpStatus then
-		lastKillHelpStatus = State.killHelpStatus
-		killHelpStatusPara:SetDesc(State.killHelpStatus)
+	if State.killHelpStatus ~= kui.lastStatus then
+		kui.lastStatus = State.killHelpStatus
+		kui.status:SetDesc(State.killHelpStatus)
+	end
+	-- Keep the Player dropdown in step with the players in the server.
+	local nowNames = kui.names()
+	local nowList = table.concat(nowNames, ",")
+	if nowList ~= kui.lastList then
+		kui.lastList = nowList
+		pcall(kui.player.Refresh, kui.player, nowNames)
 	end
 	if State.collectStatus ~= lastCollectStatus then
 		lastCollectStatus = State.collectStatus
@@ -2389,6 +2553,10 @@ getgenv().TycoonAutoUI = {
 	setShieldOff = setShieldOff,
 	setAutoResetDowned = setAutoResetDowned,
 	setKillHelp = setKillHelp,
+	setTpPlayer = kui.setTpPlayer,
+	setTpTarget = kui.setTpTarget,
+	setTpDefault = kui.setTpDefault,
+	useMyPosition = kui.useMyPos,
 	setAutoVehicle = vui.setAutoVehicle,
 	setVehicleSit = vui.setVehicleSit,
 	setAutoGarage = vui.setAutoGarage,
@@ -2811,13 +2979,20 @@ end
 
 -- A fresh character has the game's spawn protection: ForceField (invisible) and
 -- ForceFieldCustom (the bubble). In the base they stay for about 20 s; far from the base the
--- server removes both in less than 1 s (checked in game). With the toggle on, the character
--- is teleported to one far ground spot: outside every base shield dome, about 1000 studs from
--- the own base dome centre (the dome radius is 580), not on water or ice. The spot is found
--- once for the own base and is the same after every respawn. When downed, the character is
--- reset at once (same as Reset Character When Downed: Hold X - Give Up); after the respawn
--- the new character is teleported to the same spot again. The Auto Farm cycle pauses while
--- the toggle is on. Runs in the Auto Respawn loop (every 0.08 s).
+-- server removes both in less than 1 s (checked in game). With Auto Kill Help on, the
+-- character is teleported after every respawn:
+--   * TP to Player on: to the chosen player's HumanoidRootPart (+3 studs up). It keeps
+--     teleporting while the character is more than kui.FOLLOW_DIST studs from that player
+--     (FOLLOW_GAP s between two follow teleports), so the character stays with the player.
+--   * TP to Player off: to the default place. When Default Place is typed ("x, y, z") the
+--     character goes to that point; when it is empty, to one far ground spot: outside every
+--     base shield dome, about 1000 studs from the own base dome centre (the dome radius is
+--     580), not on water or ice. The spot is found once for the own base and is the same
+--     after every respawn.
+-- When downed, the character is reset at once (same as Reset Character When Downed: Hold X -
+-- Give Up); after the respawn the new character is teleported again. The Auto Farm cycle
+-- pauses while Auto Kill Help or TP to Player is on. Runs in the Auto Respawn loop (every
+-- 0.08 s).
 local KILL_HELP_DISTS = { 1000, 1100, 1200, 900, 1300, 1400 } -- studs from the base dome centre, first good one wins
 local KILL_HELP_STEP = 15 -- direction step in degrees for the spot search
 local KILL_HELP_DOME_MARGIN = 120 -- studs between the spot and every base dome edge
@@ -2894,7 +3069,12 @@ local function killHelpSpot(ty)
 end
 
 local function killHelpTick()
-	if not State.autoKillHelp then
+	if kui.redo then
+		kui.redo = false
+		killHelpChar = nil
+		kui.followAt = 0
+	end
+	if not State.autoKillHelp and not State.tpPlayer then
 		State.killHelpStatus = "Off"
 		killHelpChar, killHelpResetChar = nil, nil
 		return
@@ -2915,22 +3095,86 @@ local function killHelpTick()
 		hum.Health = 0
 		return
 	end
-	local ty = getTycoon()
-	local spot = ty and killHelpSpot(ty)
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if not hrp then
+		return
+	end
+	if State.tpPlayer then
+		-- TP to Player: go to the chosen player and stay with them (again after every respawn).
+		local name = State.tpPlayerName
+		local target = (name ~= "") and Players:FindFirstChild(name) or nil
+		if not target or target == lp then
+			State.killHelpStatus = (name ~= "" and (name .. " is not in the server. Pick a player.")) or "Pick a player in the Player list."
+			return
+		end
+		local tchar = target.Character
+		local thum = tchar and tchar:FindFirstChildOfClass("Humanoid")
+		local thrp = tchar and tchar:FindFirstChild("HumanoidRootPart")
+		if not thrp or not thum or thum.Health <= 0 then
+			State.killHelpStatus = "Waiting for " .. name .. "..."
+			return
+		end
+		local first = killHelpChar ~= char
+		if not first and (hrp.Position - thrp.Position).Magnitude <= kui.FOLLOW_DIST then
+			State.killHelpStatus = "TP to " .. name .. " at " .. string.format("(%d, %d, %d)", math.floor(thrp.Position.X), math.floor(thrp.Position.Y), math.floor(thrp.Position.Z))
+			if State.running then
+				State.action = "Auto Kill Help: TP to " .. name
+			end
+			return
+		end
+		if not first and os.clock() < kui.followAt then
+			return
+		end
+		if hum.SeatPart then
+			hum.Sit = false
+		end
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.CFrame = CFrame.new(thrp.Position + Vector3.new(0, 3, 0))
+		kui.followAt = os.clock() + kui.FOLLOW_GAP
+		killHelpChar = char
+		local text = string.format("(%d, %d, %d)", math.floor(thrp.Position.X), math.floor(thrp.Position.Y), math.floor(thrp.Position.Z))
+		State.killHelpStatus = "TP to " .. name .. " at " .. text
+		if State.running then
+			State.action = "Auto Kill Help: TP to " .. name
+		end
+		if first then
+			print("[TycoonAuto] tp to player: teleported to " .. name .. " at " .. text)
+		end
+		return
+	end
+	-- TP to Player off: the default place (typed place, or the far-from-base spot).
+	local spot = nil
+	local custom = false
+	if State.tpDefaultPlace ~= "" then
+		local dx, dy, dz = string.match(State.tpDefaultPlace, "^([%-%d%.]+)[%s,]+([%-%d%.]+)[%s,]+([%-%d%.]+)$")
+		if dx and dy and dz then
+			spot = Vector3.new(tonumber(dx), tonumber(dy), tonumber(dz))
+			custom = true
+		end
+	end
+	local badPlace = State.tpDefaultPlace ~= "" and not custom
+	if not spot then
+		local ty = getTycoon()
+		spot = ty and killHelpSpot(ty)
+	end
 	if not spot then
 		State.killHelpStatus = "No far spot found."
 		return
 	end
 	local spotText = string.format("(%d, %d, %d)", math.floor(spot.X), math.floor(spot.Y), math.floor(spot.Z))
-	if killHelpChar == char then
-		State.killHelpStatus = "Far from the base at " .. spotText
+	if badPlace then
+		State.killHelpStatus = "Default place is not x, y, z. Far from the base at " .. spotText
+	elseif killHelpChar == char then
+		State.killHelpStatus = (custom and "At the default place " or "Far from the base at ") .. spotText
 		if State.running then
 			State.action = "Auto Kill Help: far from the base"
 		end
 		return
 	end
-	local hrp = char:FindFirstChild("HumanoidRootPart")
-	if not hrp then
+	if badPlace and killHelpChar == char then
+		if State.running then
+			State.action = "Auto Kill Help: far from the base"
+		end
 		return
 	end
 	if hum.SeatPart then
@@ -2939,11 +3183,15 @@ local function killHelpTick()
 	hrp.AssemblyLinearVelocity = Vector3.zero
 	hrp.CFrame = CFrame.new(spot)
 	killHelpChar = char
-	State.killHelpStatus = "Teleported far from the base at " .. spotText
+	if not badPlace then
+		State.killHelpStatus = (custom and "Teleported to the default place " or "Teleported far from the base at ") .. spotText
+	end
 	if State.running then
 		State.action = "Auto Kill Help: far from the base"
 	end
-	print("[TycoonAuto] kill help: teleported far from the base at " .. spotText)
+	if not badPlace then
+		print("[TycoonAuto] kill help: teleported " .. (custom and "to the default place " or "far from the base ") .. spotText)
+	end
 end
 
 ---------------------------------------------------------------------------
@@ -3725,6 +3973,7 @@ function VEH.spawnNow(ty, name)
 	local char, hrp, hum = getChar()
 	if char and hrp then
 		if hum and hum.SeatPart then
+			VEH.drive(false)
 			pcall(function()
 				hum.Sit = false
 			end)
@@ -3753,12 +4002,73 @@ function VEH.spawnNow(ty, name)
 	return false, "vehicle did not appear"
 end
 
+-- The game's mount sub-controller that drives our vehicle: "TankController" for tanks and
+-- "VehicleController" for the other ground vehicles (both live in MountController). nil when
+-- the game's Knit controllers cannot be reached.
+function VEH.driveController()
+	local vehicle = next(VEH.our(State.vehicle))
+	local subName = "VehicleController"
+	local mt = vehicle and vehicle:GetAttribute("MountType")
+	if mt == "Tank" or mt == "UGV" then
+		subName = "TankController"
+	end
+	local pk = ReplicatedStorage:FindFirstChild("Packages")
+	local knitModule = pk and pk:FindFirstChild("Knit")
+	if not knitModule then
+		return nil
+	end
+	local ok, Knit = pcall(require, knitModule)
+	if not ok or type(Knit) ~= "table" or type(Knit.GetController) ~= "function" then
+		return nil
+	end
+	local okM, mc = pcall(function()
+		return Knit.GetController("MountController")
+	end)
+	if not okM or type(mc) ~= "table" or type(mc.GetSubController) ~= "function" then
+		return nil
+	end
+	local okS, vc = pcall(function()
+		return mc:GetSubController(subName)
+	end)
+	if okS and type(vc) == "table" and type(vc.Throttle) == "function" then
+		return vc
+	end
+	return nil
+end
+
+-- Hold the gas of the game's vehicle controller (on = true) or let go (on = false). This is
+-- the same call the game's Gas pedal / W key makes; the game moves the vehicle with its own
+-- wheels and physics. The script never teleports the vehicle.
+function VEH.drive(on)
+	on = on and true or false
+	if not on and not VEH.throttle then
+		return true
+	end
+	local vc = VEH.driveController()
+	if not vc then
+		return false, "vehicle controller not found"
+	end
+	local ok, err = pcall(function()
+		vc:Throttle(on)
+	end)
+	if not ok then
+		return false, tostring(err)
+	end
+	VEH.throttle = on
+	if not on then
+		VEH.drivePrinted = false
+	end
+	return true
+end
+
 -- One step of Auto Spawn Vehicles, called from its own loop.
 function VEH.tick()
 	if not State.autoVehicle then
+		VEH.drive(false)
 		VEH.need = false
 		VEH.lastChar = lp.Character
 		VEH.sitPrinted = false
+		VEH.drivePrinted = false
 		VEH.spawnedName = nil
 		State.vehicleStatus = "Off"
 		if not State.running and string.sub(State.action, 1, 8) == "Vehicle:" then
@@ -3780,21 +4090,38 @@ function VEH.tick()
 	local alive = hum ~= nil and hum.Health > 0
 	local name = State.vehicle
 	local vehicle = next(VEH.our(name))
+	-- Let go of the gas when the character is dead, not seated in our vehicle, or Keep Sitting
+	-- is off.
+	if VEH.throttle and (not alive or not vehicle or not State.vehicleSit or not (hum.SeatPart and hum.SeatPart:IsDescendantOf(vehicle))) then
+		VEH.drive(false)
+	end
 	if not VEH.need then
 		if vehicle then
 			if alive and State.vehicleSit then
 				if hum.SeatPart and hum.SeatPart:IsDescendantOf(vehicle) then
-					State.vehicleStatus = "Sitting in " .. name .. " at the Garage"
+					-- Seated: drive forward with the game's own vehicle controller (gas pedal). No
+					-- teleporting; the game moves the vehicle with its wheels and physics.
+					local okDrive, whyDrive = VEH.drive(true)
+					if okDrive then
+						State.vehicleStatus = "Driving " .. name
+					else
+						State.vehicleStatus = "Sitting in " .. name .. " (cannot drive: " .. tostring(whyDrive) .. ")"
+					end
 					if not State.running then
-						State.action = "Vehicle: sitting in " .. name
+						State.action = "Vehicle: driving " .. name
 					end
 					if not VEH.sitPrinted then
 						VEH.sitPrinted = true
 						print("[TycoonAuto] sitting in " .. name)
 					end
+					if okDrive and not VEH.drivePrinted then
+						VEH.drivePrinted = true
+						print("[TycoonAuto] driving " .. name)
+					end
 					return
 				end
 				-- Keep Sitting in the Vehicle: go to the driver seat and fire its Drive prompt.
+				VEH.drive(false)
 				State.vehicleStatus = "Sitting in " .. name .. "..."
 				if not State.running then
 					State.action = "Vehicle: sitting in " .. name
@@ -3890,6 +4217,7 @@ function VEH.tick()
 		VEH.refused = nil
 		VEH.refusedWhy = nil
 		VEH.sitPrinted = false
+		VEH.drivePrinted = false
 		VEH.spawnedName = name
 		State.vehicleStatus = name .. " spawned at the Garage"
 		if not State.running then
@@ -4009,9 +4337,10 @@ local function main()
 	State.lastBuyAt = os.clock()
 	while not State.destroyed do
 		-- Auto Spawn Boats and Auto Spawn Vehicles hold the character at the Dock or the Vehicle
-		-- Garage, Auto Kill Help holds it far from the base and Auto Collect moves it from
-		-- fragment to fragment, so the Auto Farm cycle waits.
-		if not State.running or State.autoBoat or State.autoVehicle or State.autoKillHelp or State.autoCollect then
+		-- Garage, Auto Kill Help (and TP to Player) holds it at the far spot, the default place
+		-- or the chosen player and Auto Collect moves it from fragment to fragment, so the Auto
+		-- Farm cycle waits.
+		if not State.running or State.autoBoat or State.autoVehicle or State.autoKillHelp or State.tpPlayer or State.autoCollect then
 			task.wait(0.15)
 		else
 			local ok, err = pcall(cycle)
