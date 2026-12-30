@@ -516,3 +516,73 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   ..."). The final file loaded on client 7032 with no errors ("GUI loaded"), then the
   client moved to another place (placeId 17267897726, not War Tycoon), so those two
   messages were not seen live.
+
+## Auto Kill Help tab (TP to Player and Default Place)
+
+- The Auto Kill Help section moved out of the Auto Boat Help tab into its own tab "Auto Kill
+  Help" (icon "skull"), the last tab (after Auto Vehicle Help). The Auto Boat Help tab now
+  ends with the Shield status row. Saved flag `autoKillHelp`, the toggle "Teleport Far From
+  Base After Death" and the "Kill help status" row are the same as before.
+- New widgets on the tab (all in the `kui` table, to stay under the 200 local limit):
+  toggle "TP to Player" (saved `tpPlayer`, default OFF, `TycoonAutoUI.setTpPlayer`); dropdown
+  "Player" (other players in the server, sorted by name; `setTpTarget`; the list is refreshed
+  in the live-status loop when the players change: `kui.player:Refresh(names)`); input
+  "Default Place" (text "x, y, z", saved `tpDefaultPlace` = "" means automatic;
+  `setTpDefault`); button "Use My Position" (puts the character position into Default Place,
+  `useMyPosition`); status row "Kill help status" (`kui.status`). New State fields: tpPlayer,
+  tpPlayerName, tpDefaultPlace. `kui.redo` forces a new teleport when a toggle, the player or
+  the place changes.
+- Behaviour (killHelpTick runs every 0.08 s in the Auto Respawn loop): active when
+  `autoKillHelp` or `tpPlayer` is on (main Auto Farm loop pauses for both). Downed -> reset
+  character at once, as before.
+  - TP to Player ON: teleport to the chosen player's HumanoidRootPart + (0, 3, 0); after
+    every respawn again; and while the character is more than `kui.FOLLOW_DIST` (12) studs
+    from the player, at most every `kui.FOLLOW_GAP` (0.25 s), so the character stays with the
+    player. Status "TP to <name> at (x, y, z)", "Waiting for <name>...", "<name> is not in
+    the server. Pick a player." or "Pick a player in the Player list.". Print
+    `[TycoonAuto] tp to player: teleported to <name> at (x, y, z)`.
+  - TP to Player OFF: teleport to the default place. When Default Place has three numbers
+    (`x, y, z`, commas or spaces) the character goes to that point (status "At the default
+    place (x, y, z)" / "Teleported to the default place (x, y, z)"); when the field is empty,
+    to the automatic far-from-base spot as before (status "Far from the base at (x, y, z)").
+    Text that is not three numbers stays in the field, the far spot is used and the status
+    says "Default place is not x, y, z. Far from the base at (x, y, z)".
+- Checked live 2026-12-30 (client 7032, placeId 4639625707): TP off, Default Place empty ->
+  char at the far spot (1937, 147, -2542), status "Far from the base at (1937, 147, -2542)";
+  place "abc" -> status "Default place is not x, y, z. Far from the base at (1837, 146,
+  -2301)"; place "0, 60, 0" -> status "At the default place (0, 60, 0)" (the point was in the
+  air, the character then fell - the script teleports once per character, as designed); "Use
+  My Position" -> place "-38, -60, -12" (character position at that moment); TP to Player on
+  with target Minicangaij at (-4056, 171, 478) -> char 3.7 studs from the target in 0.10 s,
+  status "TP to Minicangaij at (-4058, 171, 481)"; killed the character -> back at the player
+  in 1.13 s (the target had moved to (-4070, 171, 531)); TP to Player off (Auto Kill Help
+  still on) -> far spot (1837, 146, -2301) in 1.5 s. Saved state restored: tpPlayer off,
+  tpPlayerName the user's pick, tpDefaultPlace empty. The tab was not viewed on screen.
+
+## Auto Vehicle Help: drive the vehicle forward
+
+- When Auto Spawn Vehicles is on and the character sits in the spawned vehicle (Keep Sitting
+  in the Vehicle on), the script holds the gas: the game's own vehicle controller is used,
+  `MountController:GetSubController("VehicleController")` ("TankController" for MountType
+  Tank/UGV): `vc:Throttle(true)` every VEH.tick (0.15 s) and `vc:Throttle(false)` when the
+  character is dead, not seated, the vehicle is gone, Keep Sitting is off or Auto Spawn
+  Vehicles is off. This is the same call the game's Gas pedal / W key makes. The vehicle
+  moves by the game's own physics (wheels, engine) - the script never sets the vehicle CFrame
+  or velocity. Status while seated: "Driving <name>" (was "Sitting in <name> at the Garage"),
+  action "Vehicle: driving <name>", print `[TycoonAuto] driving <name>`.
+- Access: `Knit = require(ReplicatedStorage.Packages.Knit)`;
+  `Knit.GetController("MountController"):GetSubController("VehicleController")` works from
+  the script (checked live). The MRZR Buggy DriveSeat has MaxSpeed 0 / Torque 0 - setting
+  VehicleSeat.Throttle does nothing; the game drives via its VehiceController
+  (ReplicatedFirst.Client.Controllers.MountController.MountClasses.VehicleController,
+  Heartbeat loop; Throttle(bool) sets throttle state 1/0; StartControl(vehicle) is called
+  by the server when the local player is the driver and resets the driving state).
+  The VehicleInterface Gas pedal uses `u38:Throttle(...)` on the same sub-controller.
+- Checked live 2026-12-30 (client 7032, MRZR Buggy at the garage (836, 144, -2590)): Auto
+  Spawn Vehicles on -> vehicle at 0.97 s, seated at 2.68 s, status "Driving MRZR Buggy" at
+  2.90 s, vehicle drove forward on its own: 48.9 studs from the garage, samples (836,144,
+  -2590) -> (834,144,-2581) -> (828,144,-2551). Killed the character -> new character + new
+  vehicle driving again 3.45 s after the death. Auto Spawn Vehicles off -> gas released, the
+  vehicle coasted and stopped at (817, 143, -2496) (no teleport by the script), status
+  "Off". Re-check after the last reload: spawn 1.04 s, driving status 3.00 s, moved 50.2
+  studs. Tank path (TankController) not tested live (test account owns only MRZR Buggy).
