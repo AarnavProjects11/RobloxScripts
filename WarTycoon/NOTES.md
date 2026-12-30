@@ -173,13 +173,16 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   "WindUI/Dropdowns", "WindUI/Tooltips". The script destroys old ones at start and in
   `destroy()`; `Window:Destroy()` is called too.
 - Window "War Tycoon Auto" (560x460, Dark theme, resizable, HideSearchBar, ToggleKey
-  LeftControl, OpenButton on). Tabs: "Auto Farm", "Auto Help".
+  LeftControl, OpenButton on). Tabs: "Auto Farm", "Auto Boat Help" (was "Auto Help"; renamed
+  2026-12-30).
 - Tab "Auto Farm": Toggles Auto Complete / Auto Rebirth / Auto Respawn / Auto Repair; Dropdown
   Buy Method (Stand / Teleport / Walk; Value = index 1..3); Slider Walk Speed (1..1000, Step 1,
   Value = {Min, Max, Default}); Paragraph rows Status: Cash, Pending, Buttons, Doing.
-- Tab "Auto Help": Toggle "Auto Spawn Boats"; Dropdown "Boat" (Values = 13 boats of
-  MountSpawnerContent.Ship, ordered by LayoutOrder; Value = index); Paragraph "Boat status";
-  then the help rows (How to use, Status rows, Panel).
+- Tab "Auto Boat Help": Section "Auto Boat Help" with Toggles: Auto Spawn Boats, Keep Sitting
+  in the Boat, Auto Buy Dock, Turn Off Shield with Auto Help, Reset Character When Downed;
+  Dropdown "Boat" (Values = 13 boats of MountSpawnerContent.Ship, ordered by LayoutOrder;
+  Value = index); Paragraphs "Boat status", "Shield status". The old help text sections
+  (How to use, Status rows, Panel) are removed (2026-12-30).
 - WindUI API used: `CreateWindow{...}`, `Window:Tab{Title, Icon}`, `Tab:Section{Title}`,
   `:Toggle{Title, Desc, Value, Callback}` + `:Set(bool)`, `:Slider{...}` + `:Set(v)`,
   `:Dropdown{Title, Desc, Values, Value, Callback}` + `:Select(str)`,
