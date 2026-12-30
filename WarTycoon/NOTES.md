@@ -367,3 +367,43 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
     again at 2.79 s, status "Sitting in Jetski at the Dock".
   - Note: with Auto Spawn Boats on, the kill-cam skip still runs (`State.autoBoat`), so the
     dead window is short; the boat still spawned inside it.
+
+## Auto Kill Help (Auto Boat Help tab)
+
+- New section "Auto Kill Help" at the bottom of the Auto Boat Help tab (below the Shield status
+  row). One toggle "Teleport Far From Base After Death" (saved `TycoonAutoSaved.autoKillHelp`,
+  default OFF, `TycoonAutoUI.setKillHelp`) and one status row "Kill help status".
+- ON: the character is teleported to one far ground spot: on the ground, about 1000 studs
+  from the own base shield dome centre (dome radius 580), outside every base dome by 120
+  studs, not on water or ice, not on a ForceField part. `killHelpSpot(ty)` searches
+  distances {1000, 1100, 1200, 900, 1300, 1400} and 24 directions (15 deg steps) with a
+  raycast from y=800, and caches the first good spot for the own base dome position. The
+  spot is the same after every respawn. For base Alpha (dome at -2248, 216, -3167) it is
+  (-1383, 163, -2668), on open grass.
+- The teleport runs in `killHelpTick` (in the Auto Respawn loop, every 0.08 s): when the
+  toggle is on and the character is alive and not yet teleported, the script sets
+  HumanoidRootPart.CFrame to the spot (AssemblyLinearVelocity zero). It runs again for the
+  next character after every death/respawn, and when the toggle is switched on while alive.
+- Downed: `killHelpTick` sets Humanoid.Health = 0 at once (same as Reset Character When
+  Downed; works with that toggle off too), prints `[TycoonAuto] kill help: downed, reset
+  character`, then the new character after the respawn is teleported to the same spot.
+- While the toggle is on, the Auto Farm main loop pauses (`main`: `State.autoBoat or
+  State.autoKillHelp`), so the character stays at the far spot. Doing shows "Auto Kill Help:
+  far from the base" when Auto Complete is on.
+- Spawn protection (checked live 2026-12-30, client 7032, placeId 4639625707): a fresh
+  character has `ForceField` (ForceField, visible=false) and `ForceFieldCustom` (Model with
+  MainPart, WeldConstraint and a ForceField MeshPart - the visible bubble). No client script
+  removes them (only KillCam destroys ForceFieldCustom on the death cam); the server does.
+  - In the base and at the far spot they last 20 s after the respawn (measured 19.93-20.02
+    s in 5 respawns, teleport 0.05 s after the spawn). Teleporting far does NOT itself remove
+    them, and setting Health lower does not either. One respawn on the road (-2248, 143,
+    -2167) lost both 0.6 s after the teleport (not reproducible in 2 repeats at that spot).
+  - So the toggle does the teleport the user asked for; the protection still lasts until the
+    game removes it (about 20 s, or sooner by an in-game event).
+- Checked live 2026-12-30 (client 7032, base Alpha, Auto Respawn off): toggle on while alive
+  at the base -> character at (-1382, 163, -2667) 0.4 s later, status "Far from the base at
+  (-1383, 163, -2668)". Death -> natural respawn 2.19 s -> character back at the same spot
+  (0 studs away). Downed with Reset Character When Downed off -> reset + respawn in 2.28 s ->
+  same spot. Toggle off -> status "Off", next death respawned at the base spawn (-2238, 149,
+  -3210) and stayed there. User toggles restored: Auto Complete on, Auto Respawn off,
+  Reset Character When Downed on, Auto Kill Help off.
