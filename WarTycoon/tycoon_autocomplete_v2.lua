@@ -3,8 +3,8 @@
 	v2: panel built with WindUI (https://github.com/Footagesus/WindUI). It has five tabs:
 	"Auto Farm" (all controls and status), "Auto Boat Help" (boat toggles, boat status, shield
 	options), "Auto Vehicle Help" (ground vehicle toggles, vehicle status and the same options
-	for ground vehicles), "Misc" (Auto Collect and ESP for Cosmic Fragments) and "Auto Kill
-	Help" (teleport after death: far from the base or a default place, or TP to a player).
+	for ground vehicles), "Misc" (Auto Collect, ESP for Cosmic Fragments, Player ESP) and "Auto
+	Kill Help" (teleport after death: far from the base or a default place, or TP to a player).
 	The old script (tycoon_autocomplete.lua) stays as it is; this file is the v2 copy.
 	Built from the earlier session's reversed findings:
 
@@ -127,6 +127,8 @@ local State = {
 	collectStatus = "Off", -- Misc tab: what Auto Collect is doing
 	espFragments = saved.espFragments == true, -- Misc tab: highlight the Cosmic Fragments
 	espStatus = "Off", -- Misc tab: what the ESP is doing
+	espPlayers = saved.espPlayers == true, -- Misc tab: Player ESP (box, health bar, display name and distance of the other players)
+	playerEspStatus = "Off", -- Misc tab: what Player ESP is showing
 	rebirthing = false, -- a RequestRebirth call is in progress
 	action = "Idle",
 	destroyed = false,
@@ -1656,6 +1658,9 @@ local vui = { lastStatus = "Off" } -- Auto Vehicle Help tab widgets
 -- Auto Kill Help tab widgets and state. redo: teleport again now; followAt: next follow-TP
 -- time; lastList: the player names the Player dropdown shows now.
 local kui = { redo = false, followAt = 0, lastList = "", lastStatus = "Off", FOLLOW_DIST = 12, FOLLOW_GAP = 0.25 }
+-- Player ESP (Misc tab): drawing objects per player model, the RenderStepped connection and
+-- its widgets. Functions are filled in the Player ESP section below.
+local PE = { sets = {}, conn = nil, shown = 0, lastStatus = "Off" }
 
 -- Setters: change State, save the choice, and move the matching widget.
 
@@ -2003,6 +2008,24 @@ local function setEspFragments(on)
 	end
 end
 
+-- Player ESP (Misc tab): boxes, health bars, display names and distances over the other
+-- players, with the executor's Drawing library (PE.start / PE.stop / PE.frame, below).
+PE.set = function(on)
+	on = on and true or false
+	State.espPlayers = on
+	saved.espPlayers = on
+	if on then
+		PE.start()
+	else
+		PE.stop()
+	end
+	if PE.toggle and not syncing then
+		syncing = true
+		pcall(PE.toggle.Set, PE.toggle, on)
+		syncing = false
+	end
+end
+
 -- Turn Off Shield with Auto Help: when on, the base shield is turned off while an Auto Help
 -- function (Auto Spawn Boats or Auto Buy Dock) is on. It does not turn the shield back on.
 local function setShieldOff(on)
@@ -2292,6 +2315,21 @@ toggleEsp = misc:Toggle({
 
 espStatusPara = misc:Paragraph({ Title = "ESP status", Desc = "Off" })
 
+misc:Section({ Title = "Player ESP" })
+
+PE.toggle = misc:Toggle({
+	Title = "Player ESP",
+	Desc = "Draw a box, health bar, name and distance over every other player on screen. The name is the player's display name, not the username",
+	Value = State.espPlayers,
+	Callback = function(v)
+		if not syncing then
+			PE.set(v)
+		end
+	end,
+})
+
+PE.status = misc:Paragraph({ Title = "Player ESP status", Desc = "Off" })
+
 ---------------------------------------------------------------------------
 -- Tab: Auto Vehicle Help
 ---------------------------------------------------------------------------
@@ -2517,11 +2555,18 @@ conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 		lastEspStatus = State.espStatus
 		espStatusPara:SetDesc(State.espStatus)
 	end
+	if State.playerEspStatus ~= PE.lastStatus then
+		PE.lastStatus = State.playerEspStatus
+		PE.status:SetDesc(State.playerEspStatus)
+	end
 end)
 
 local function destroy()
 	State.destroyed = true
 	State.running = false
+	if PE.stop then
+		pcall(PE.stop)
+	end
 	for _, c in ipairs(conns) do
 		pcall(function()
 			c:Disconnect()
@@ -2563,6 +2608,7 @@ getgenv().TycoonAutoUI = {
 	setVehicle = vui.setVehicle,
 	setAutoCollect = setAutoCollect,
 	setEspFragments = setEspFragments,
+	setPlayerEsp = PE.set,
 	setBoat = setBoat,
 	state = State,
 }
@@ -3374,6 +3420,197 @@ local function espTick()
 		end
 	end
 	State.espStatus = string.format("%d Cosmic Fragments highlighted", count)
+end
+
+---------------------------------------------------------------------------
+-- Player ESP (Misc tab)
+---------------------------------------------------------------------------
+
+-- Box, health bar and text (display name, distance, health) over every other player on screen,
+-- drawn with the executor's Drawing library (Drawing.new). Client-side visuals only: no
+-- remotes, no movement. The text is the player's DisplayName (not the username). Team colours:
+-- same team as you = blue, another team = red, no team = white. The drawing objects are
+-- removed when the toggle is off or the script is destroyed. Taken from the reference
+-- esp.lua (Voxel Wars ESP), adapted for War Tycoon players.
+PE.RED = Color3.fromRGB(255, 80, 80)
+PE.BLUE = Color3.fromRGB(90, 150, 255)
+PE.WHITE = Color3.fromRGB(235, 235, 235)
+
+-- One new Drawing object (nil when the executor has no Drawing library).
+PE.new = function(class, props)
+	if type(Drawing) ~= "table" or type(Drawing.new) ~= "function" then
+		return nil
+	end
+	local ok, d = pcall(Drawing.new, class)
+	if not ok or not d then
+		return nil
+	end
+	if props then
+		for k, v in pairs(props) do
+			pcall(function()
+				d[k] = v
+			end)
+		end
+	end
+	return d
+end
+
+PE.killSet = function(s)
+	for _, d in pairs(s) do
+		pcall(function()
+			d:Remove()
+		end)
+	end
+end
+
+PE.hideSet = function(s)
+	for _, d in pairs(s) do
+		pcall(function()
+			d.Visible = false
+		end)
+	end
+end
+
+-- Remove every drawing object and stop the render connection.
+PE.stop = function()
+	if PE.conn then
+		pcall(function()
+			PE.conn:Disconnect()
+		end)
+		PE.conn = nil
+	end
+	for _, s in pairs(PE.sets) do
+		PE.killSet(s)
+	end
+	table.clear(PE.sets)
+	PE.shown = 0
+	State.playerEspStatus = "Off"
+end
+
+-- The four drawing objects of one player model: box, black backdrop of the health bar,
+-- health bar and text.
+PE.setFor = function(model)
+	local s = PE.sets[model]
+	if s then
+		return s
+	end
+	local box = PE.new("Square", { Filled = false, Thickness = 1, Transparency = 0.9, Visible = false })
+	local bg = PE.new("Square", { Filled = true, Transparency = 0.6, Color = Color3.new(0, 0, 0), Visible = false })
+	local hp = PE.new("Square", { Filled = true, Transparency = 0.15, Color = Color3.fromRGB(80, 255, 120), Visible = false })
+	local txt = PE.new("Text", { Size = 14, Center = true, Outline = true, OutlineColor = Color3.new(0, 0, 0), Visible = false })
+	if not (box and bg and hp and txt) then
+		for _, d in ipairs({ box, bg, hp, txt }) do
+			if d then
+				pcall(function()
+					d:Remove()
+				end)
+			end
+		end
+		return nil
+	end
+	s = { box = box, bg = bg, hp = hp, txt = txt }
+	PE.sets[model] = s
+	return s
+end
+
+-- One frame: place a box, health bar and text on every other living player in view.
+PE.frame = function()
+	local cam = workspace.CurrentCamera
+	if not cam then
+		return
+	end
+	local live = {}
+	local shown = 0
+	local myTeam = lp.Team
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= lp then
+			local char = pl.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			if char and hum and root and hum.Health > 0 then
+				local s = PE.sets[char]
+				if not s then
+					s = PE.setFor(char)
+				end
+				if s then
+					live[char] = true
+					local cf, size = char:GetBoundingBox()
+					local visible = false
+					if size.Y >= 0.1 then
+						local top = (cf * CFrame.new(0, size.Y / 2 + 0.15, 0)).Position
+						local bottom = (cf * CFrame.new(0, -size.Y / 2 - 0.15, 0)).Position
+						local tp, ton = cam:WorldToViewportPoint(top)
+						local bp, bon = cam:WorldToViewportPoint(bottom)
+						if tp.Z > 0 and bp.Z > 0 and (ton or bon) then
+							visible = true
+							local h = math.abs(bp.Y - tp.Y)
+							local w = h * 0.55
+							local x, y = bp.X - w / 2, tp.Y
+							local col = PE.WHITE
+							if myTeam and pl.Team then
+								col = (pl.Team == myTeam) and PE.BLUE or PE.RED
+							end
+							local frac = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+							local dist = math.floor((cam.CFrame.Position - bottom).Magnitude)
+							pcall(function()
+								s.box.Color = col
+								s.box.Position = Vector2.new(x, y)
+								s.box.Size = Vector2.new(w, h)
+								s.box.Visible = true
+								s.bg.Color = Color3.new(0, 0, 0)
+								s.bg.Position = Vector2.new(x - 6, y)
+								s.bg.Size = Vector2.new(3, h)
+								s.bg.Visible = true
+								s.hp.Color = frac > 0.6 and Color3.fromRGB(80, 255, 120) or (frac > 0.3 and Color3.fromRGB(255, 210, 80) or PE.RED)
+								s.hp.Position = Vector2.new(x - 6, y + h * (1 - frac))
+								s.hp.Size = Vector2.new(3, h * frac)
+								s.hp.Visible = true
+								-- DisplayName (not the username), distance in studs and health.
+								s.txt.Text = string.format("%s [%dm] %d", pl.DisplayName, dist, math.ceil(hum.Health))
+								s.txt.Color = col
+								s.txt.Position = Vector2.new(x + w / 2, y - 18)
+								s.txt.Visible = true
+							end)
+							shown = shown + 1
+						end
+					end
+					if not visible then
+						PE.hideSet(s)
+					end
+				end
+			end
+		end
+	end
+	for model, s in pairs(PE.sets) do
+		if not live[model] then
+			PE.killSet(s)
+			PE.sets[model] = nil
+		end
+	end
+	PE.shown = shown
+	if shown > 0 then
+		State.playerEspStatus = shown .. (shown == 1 and " player shown" or " players shown")
+	else
+		State.playerEspStatus = "No living players on screen"
+	end
+end
+
+-- Connect the frame loop (called when the toggle is on or when the script loads with it on).
+PE.start = function()
+	if PE.conn then
+		return
+	end
+	if type(Drawing) ~= "table" or type(Drawing.new) ~= "function" then
+		State.playerEspStatus = "Drawing library not available in this executor."
+		return
+	end
+	PE.conn = RunService.RenderStepped:Connect(function()
+		pcall(PE.frame)
+	end)
+end
+
+if State.espPlayers then
+	PE.start()
 end
 
 ---------------------------------------------------------------------------
