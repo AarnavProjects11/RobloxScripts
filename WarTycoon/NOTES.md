@@ -284,3 +284,32 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   -> character went to the generator, prompt "Disable Shield" fired, ShieldActive=false,
   status "Base shield turned off." then "Base shield is off.", character back at its old
   spot (0.0 studs away), shield stayed off 3 s later.
+
+## Reset Character When Downed (Auto Help tab)
+
+- Toggle "Reset Character When Downed" (saved `TycoonAutoSaved.autoResetDowned`, default ON,
+  `TycoonAutoUI.setAutoResetDowned`). It sits below "Turn Off Shield with Auto Help" and above
+  the "Boat" dropdown. It runs on its own loop (every 0.08 s, with Auto Respawn) and works
+  with Auto Complete off too.
+- Downed state: the game sets the character attribute `Downed = true` (every client script
+  checks `Character:GetAttribute("Downed")`, e.g. Stances, Freefall, airdrop, drone) and the
+  server puts a `DownClient` LocalScript in the character. That script shows the DownedUI
+  overlay (`PlayerGui.UI.Container.Overlay.DownedUI`): "Hold X - Give Up" (fills GiveUpMeter
+  for 1.8 s), "Self Revive - 25 R$" (MarketService product 1282365315) and "Revive - Invite
+  Friend". While downed the Humanoid is still alive (Health > 0; the Revive button needs
+  Health > 15).
+- Give Up (`DownClient`): after the 1.8 s hold it hides the UI and loops `Humanoid.Health = 0`
+  until Health is 0. The server then treats the character as dead -> KillCam -> respawn.
+  When the server ends the downed state it sets `Destroy = true` on DownClient; that script
+  then fires `ReplicatedStorage.Network.DownClient.GetUp` and hides the UI. The script does
+  NOT need GetUp: it does the Give Up part itself.
+- Script logic (`downedCheck`): toggle off -> nothing. Character with `Downed == true` and
+  `Humanoid.Health > 0` -> sets `Humanoid.Health = 0` (repeats every loop until it is 0, as
+  the game does), prints `[TycoonAuto] downed: reset character` once per character and sets
+  Doing = "Downed: resetting character..." when Auto Complete is on. Then Auto Respawn fires
+  KillCamSkipEvent 0.3 s later and the character respawns. The script never buys a Revive.
+- Checked live 2026-12-30 (client 7032): the server downed state could not be forced on
+  demand (client `Health = 0` alone gives a normal death, and Cmdr is not authorized), so
+  the test set `Character:SetAttribute("Downed", true)` on the living character (the same
+  attribute the game reads). Toggle off -> health stayed 100 for 1 s, no reset. Toggle on ->
+  character reset at 0.1 s, new character alive at 0.6 s. Toggle restored to ON (default).
