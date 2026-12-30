@@ -106,6 +106,8 @@ local State = {
 	autoDock = saved.autoDock == true, -- Auto Help tab: Auto Farm that buys only the boat dock buttons
 	boatStatus = "Off", -- Auto Help tab: what Auto Spawn Boats is doing (or why it waits)
 	boat = (type(saved.boat) == "string" and saved.boat ~= "") and saved.boat or "Jetski", -- boat for Auto Spawn Boats
+	shieldOff = saved.shieldOff ~= false, -- Auto Help tab: turn the base shield off while Auto Spawn Boats or Auto Buy Dock is on
+	shieldStatus = "Off", -- Auto Help tab: what the shield toggle is doing (or why it waits)
 	rebirthing = false, -- a RequestRebirth call is in progress
 	action = "Idle",
 	destroyed = false,
@@ -113,6 +115,9 @@ local State = {
 
 -- Auto Spawn Boats: the chosen boat must be spawned now (switch on, boat changed, respawn).
 local boatNeed, boatRetryAt = saved.autoBoat == true, 0
+
+-- Shield: retry time after a failed try, and a flag so only one prompt move runs at a time.
+local shieldRetryAt, shieldBusy = 0, false
 
 ---------------------------------------------------------------------------
 -- Game helpers
@@ -1526,6 +1531,7 @@ local toggleComplete, toggleRebirth, toggleRespawn, toggleRepair
 local buyDropdown, speedSlider
 local cashPara, pendingPara, buttonsPara, doingPara
 local toggleBoat, toggleDock, boatDropdown, boatStatusPara
+local toggleShield, shieldStatusPara
 local currentBoat = State.boat
 
 -- Setters: change State, save the choice, and move the matching widget.
@@ -1628,6 +1634,20 @@ local function setAutoDock(on)
 		State.action = "Auto Buy Dock: looking for boat dock buttons"
 	elseif State.running then
 		State.action = "Starting..."
+	end
+end
+
+-- Turn Off Shield with Auto Help: when on, the base shield is turned off while an Auto Help
+-- function (Auto Spawn Boats or Auto Buy Dock) is on. It does not turn the shield back on.
+local function setShieldOff(on)
+	on = on and true or false
+	State.shieldOff = on
+	saved.shieldOff = on
+	shieldRetryAt = 0
+	if toggleShield and not syncing then
+		syncing = true
+		pcall(toggleShield.Set, toggleShield, on)
+		syncing = false
 	end
 end
 
@@ -1804,6 +1824,17 @@ toggleDock = help:Toggle({
 	end,
 })
 
+toggleShield = help:Toggle({
+	Title = "Turn Off Shield with Auto Help",
+	Desc = "While Auto Spawn Boats or Auto Buy Dock is on, turn the base shield off. It does not turn the shield back on",
+	Value = State.shieldOff,
+	Callback = function(v)
+		if not syncing then
+			setShieldOff(v)
+		end
+	end,
+})
+
 boatDropdown = help:Dropdown({
 	Title = "Boat",
 	Desc = "Boat to spawn at the Dock's ShipSpawner",
@@ -1818,6 +1849,8 @@ boatDropdown = help:Dropdown({
 
 boatStatusPara = help:Paragraph({ Title = "Boat status", Desc = "Off" })
 
+shieldStatusPara = help:Paragraph({ Title = "Shield status", Desc = "Off" })
+
 help:Section({ Title = "How to use" })
 
 help:Paragraph({
@@ -1827,6 +1860,10 @@ help:Paragraph({
 help:Paragraph({
 	Title = "Auto Buy Dock",
 	Desc = "Turns Auto Complete on, but buys only the boat dock buttons: Dock Path, ship, hovercraft and submarine docks. It earns Cash until a dock button can be bought. Turn Auto Complete off to stop it.",
+})
+help:Paragraph({
+	Title = "Turn Off Shield with Auto Help",
+	Desc = "When it is on, the script turns your base shield off while Auto Spawn Boats or Auto Buy Dock is on. It presses the Shield Generator prompt (Disable Shield). Turn the switch off to keep your shield on. The script never turns the shield back on.",
 })
 help:Paragraph({
 	Title = "1. Auto Complete",
@@ -1874,7 +1911,7 @@ help:Paragraph({
 })
 help:Paragraph({
 	Title = "Save",
-	Desc = "Switches, Buy Method, Walk Speed, Boat, Auto Spawn Boats and Auto Buy Dock are saved. They stay after a reload.",
+	Desc = "Switches, Buy Method, Walk Speed, Boat, Auto Spawn Boats, Auto Buy Dock and Turn Off Shield are saved. They stay after a reload.",
 })
 
 ---------------------------------------------------------------------------
@@ -1882,7 +1919,7 @@ help:Paragraph({
 ---------------------------------------------------------------------------
 
 local lastRefresh = 0
-local lastCash, lastPending, lastButtons, lastDoing, lastBoatStatus = "", "", "", "", "Off"
+local lastCash, lastPending, lastButtons, lastDoing, lastBoatStatus, lastShieldStatus = "", "", "", "", "Off", "Off"
 conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 	local now = os.clock()
 	if now - lastRefresh < 0.15 then
@@ -1924,6 +1961,10 @@ conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 		lastBoatStatus = State.boatStatus
 		boatStatusPara:SetDesc(State.boatStatus)
 	end
+	if State.shieldStatus ~= lastShieldStatus then
+		lastShieldStatus = State.shieldStatus
+		shieldStatusPara:SetDesc(State.shieldStatus)
+	end
 end)
 
 local function destroy()
@@ -1956,6 +1997,7 @@ getgenv().TycoonAutoUI = {
 	setAutoRepair = setAutoRepair,
 	setAutoBoat = setAutoBoat,
 	setAutoDock = setAutoDock,
+	setShieldOff = setShieldOff,
 	setBoat = setBoat,
 	state = State,
 }
@@ -2686,6 +2728,100 @@ local function boatTick()
 	end
 end
 
+-- The base shield is the purchased "Base Shield" generator. Its one ProximityPrompt shows what
+-- it does now: "Repair $25,000" (broken, shield off), "Enable Shield" (off) or "Disable Shield"
+-- (on). The server checks the distance, so the character must stand at the prompt when it fires.
+local function shieldPromptOf(ty)
+	local objs = ty and ty:FindFirstChild("PurchasedObjects")
+	local bs = objs and objs:FindFirstChild("Base Shield")
+	local gen = bs and bs:FindFirstChild("Generator")
+	local part = gen and gen:FindFirstChild("Prompt")
+	local prompt = part and part:FindFirstChild("Generator")
+	if part and prompt and prompt:IsA("ProximityPrompt") then
+		return part, prompt
+	end
+	return nil
+end
+
+-- One step of Turn Off Shield with Auto Help, called from its own loop.
+local function shieldTick()
+	local ty = getTycoon()
+	local active = ty ~= nil and ty:GetAttribute("ShieldActive") == true
+	if not State.shieldOff then
+		State.shieldStatus = "Off (the shield is not changed)"
+		return
+	end
+	if not (State.autoBoat or State.autoDock) then
+		State.shieldStatus = (active and "Base shield is on." or "Base shield is off.") .. " Waiting for Auto Help."
+		return
+	end
+	if State.rebirthing then
+		State.shieldStatus = "Waiting for Rebirth..."
+		return
+	end
+	local part, prompt = shieldPromptOf(ty)
+	if not prompt then
+		State.shieldStatus = "Base Shield is not in your base."
+		return
+	end
+	if not active then
+		-- The shield is already off: broken (needs repair) or ready (Enable Shield). Do not repair.
+		State.shieldStatus = "Base shield is off."
+		return
+	end
+	if os.clock() < shieldRetryAt or shieldBusy then
+		return
+	end
+	if type(fireproximityprompt) ~= "function" then
+		State.shieldStatus = "This executor has no fireproximityprompt. Cannot press the shield prompt."
+		return
+	end
+	if not prompt.Enabled or string.find(string.lower(tostring(prompt.ActionText)), "disable") == nil then
+		-- The prompt is on cooldown after the last change: wait until it is ready.
+		State.shieldStatus = "Waiting for the shield prompt..."
+		return
+	end
+	local char, hrp, hum = getChar()
+	if not char or not hrp or not hum or hum.SeatPart then
+		State.shieldStatus = "Waiting for the character..."
+		return
+	end
+	shieldBusy = true
+	State.shieldStatus = "Turning the base shield off..."
+	local back = hrp.CFrame
+	local ok = pcall(function()
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.CFrame = CFrame.new(part.Position + Vector3.new(0, 3, 0))
+		task.wait(0.25)
+		fireproximityprompt(prompt)
+	end)
+	task.wait(0.15)
+	local char2, hrp2, hum2 = getChar()
+	if char2 == char and hrp2 and not (hum2 and hum2.SeatPart) then
+		hrp2.AssemblyLinearVelocity = Vector3.zero
+		hrp2.CFrame = back
+	end
+	local off = false
+	for _ = 1, 15 do
+		if ty:GetAttribute("ShieldActive") ~= true then
+			off = true
+			break
+		end
+		task.wait(0.1)
+	end
+	if not ok then
+		State.shieldStatus = "Shield prompt failed. Retry in 1 s."
+		shieldRetryAt = os.clock() + 1
+	elseif off then
+		State.shieldStatus = "Base shield turned off."
+		print("[TycoonAuto] base shield turned off")
+	else
+		State.shieldStatus = "Shield did not turn off. Retry in 1 s."
+		shieldRetryAt = os.clock() + 1
+	end
+	shieldBusy = false
+end
+
 local function main()
 	State.lastBuyAt = os.clock()
 	while not State.destroyed do
@@ -2719,6 +2855,14 @@ task.spawn(function()
 	while not State.destroyed do
 		pcall(boatTick)
 		task.wait(0.15)
+	end
+end)
+
+-- Turn Off Shield with Auto Help has its own loop too.
+task.spawn(function()
+	while not State.destroyed do
+		pcall(shieldTick)
+		task.wait(0.3)
 	end
 end)
 
