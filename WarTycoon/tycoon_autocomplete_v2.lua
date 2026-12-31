@@ -5,7 +5,7 @@
 	options), "Auto Vehicle Help" (ground vehicle toggles, vehicle status and the same options
 	for ground vehicles), "Auto Tank Help" (tank spawn toggle, tank dropdown, tank status and
 	the same options for tanks at the Tank Garage), "Auto Plane Help" (plane spawn toggle, plane
-	dropdown, plane status; the plane is not driven and there is no shield option), "Misc" (Auto
+	dropdown, plane status and the shield toggle; the plane is not driven), "Misc" (Auto
 	Collect, ESP for Cosmic Fragments, Player ESP, FPS Boost) and "Auto Kill Help" (teleport
 	after death: far from the base or a default place, or TP to a player).
 	The old script (tycoon_autocomplete.lua) stays as it is; this file is the v2 copy.
@@ -2255,7 +2255,7 @@ local function setShieldOff(on)
 	saved.shieldOff = on
 	shieldRetryAt = 0
 	if not syncing then
-		for _, w in ipairs({ toggleShield, vui.shield, TANK.shield }) do
+		for _, w in ipairs({ toggleShield, vui.shield, TANK.shield, PLANE.shield }) do
 			if w then
 				syncing = true
 				pcall(w.Set, w, on)
@@ -2762,6 +2762,17 @@ PLANE.toggle = PLANE.tab:Toggle({
 	Callback = function(v)
 		if not syncing then
 			vui.setAutoPlane(v)
+		end
+	end,
+})
+
+PLANE.shield = PLANE.tab:Toggle({
+	Title = "Turn Off Shield with Auto Help",
+	Desc = "While Auto Spawn Planes is on, turn the base shield off. It does not turn the shield back on",
+	Value = State.shieldOff,
+	Callback = function(v)
+		if not syncing then
+			setShieldOff(v)
 		end
 	end,
 })
@@ -5538,7 +5549,7 @@ local function shieldTick()
 		State.shieldStatus = "Off (the shield is not changed)"
 		return
 	end
-	if not (State.autoBoat or State.autoDock or State.autoVehicle or State.autoGarage or State.autoTank) then
+	if not (State.autoBoat or State.autoDock or State.autoVehicle or State.autoGarage or State.autoTank or State.autoPlane) then
 		State.shieldStatus = (active and "Base shield is on." or "Base shield is off.") .. " Waiting for Auto Help."
 		return
 	end
