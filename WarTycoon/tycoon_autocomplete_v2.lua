@@ -116,6 +116,7 @@ local State = {
 	autoGarage = saved.autoGarage == true, -- Auto Vehicle Help tab: Auto Farm that buys only the vehicle garage buttons
 	vehicleStatus = "Off", -- Auto Vehicle Help tab: what Auto Spawn Vehicles is doing (or why it waits)
 	vehicle = (type(saved.vehicle) == "string" and saved.vehicle ~= "") and saved.vehicle or "MRZR Buggy", -- ground vehicle for Auto Spawn Vehicles
+	vehicleSpeed = math.clamp(tonumber(saved.vehicleSpeed) or 20, 5, 100), -- Auto Vehicle Help tab: speed cap while it drives out (studs/s)
 	shieldOff = saved.shieldOff ~= false, -- Auto Help tab: turn the base shield off while Auto Spawn Boats or Auto Buy Dock is on
 	shieldStatus = "Off", -- Auto Help tab: what the shield toggle is doing (or why it waits)
 	autoResetDowned = saved.autoResetDowned ~= false, -- Auto Help tab: reset the character at once when downed
@@ -1590,7 +1591,6 @@ local VEH = {
 	parked = false, -- the vehicle left the base shield dome: the gas is released and stays off
 	parkedPrinted = false,
 	SHIELD_MARGIN = 15, -- studs past the dome edge where the vehicle stops
-	CRUISE_SPEED = 20, -- studs/s: above this the gas is released for a moment
 	dome = nil, -- last seen own base shield dome: { ty = tycoon name, pos = centre, radius = studs }
 	brakePart = nil, -- vehicle part that carries the hold (BodyVelocity / BodyAngularVelocity)
 	brakeBV = nil,
@@ -2091,6 +2091,20 @@ function vui.setVehicle(name)
 	end
 end
 
+-- Vehicle Speed (Auto Vehicle Help tab): the speed cap while the vehicle drives out of the
+-- base shield. Above it the gas is released for a moment, so lower is slower and gentler.
+function vui.setVehicleSpeed(v)
+	v = tonumber(v) or State.vehicleSpeed
+	v = math.clamp(math.floor(v + 0.5), 5, 100)
+	State.vehicleSpeed = v
+	saved.vehicleSpeed = v
+	if vui.speedSlider and not syncing then
+		syncing = true
+		pcall(vui.speedSlider.Set, vui.speedSlider, v)
+		syncing = false
+	end
+end
+
 local function setBuyMode(mode)
 	State.buyMode = mode
 	saved.buyMode = mode
@@ -2422,6 +2436,22 @@ vui.dropdown = vui.tab:Dropdown({
 	end,
 })
 
+vui.speedSlider = vui.tab:Slider({
+	Title = "Vehicle Speed",
+	Desc = "5 to 100 studs/s. How fast the vehicle drives out of the base shield. Lower is slower and gentler",
+	Step = 1,
+	Value = {
+		Min = 5,
+		Max = 100,
+		Default = State.vehicleSpeed,
+	},
+	Callback = function(v)
+		if not syncing then
+			vui.setVehicleSpeed(v)
+		end
+	end,
+})
+
 vui.status = vui.tab:Paragraph({ Title = "Vehicle status", Desc = "Off" })
 
 vui.shieldStatus = vui.tab:Paragraph({ Title = "Shield status", Desc = "Off" })
@@ -2626,6 +2656,7 @@ getgenv().TycoonAutoUI = {
 	setVehicleSit = vui.setVehicleSit,
 	setAutoGarage = vui.setAutoGarage,
 	setVehicle = vui.setVehicle,
+	setVehicleSpeed = vui.setVehicleSpeed,
 	setAutoCollect = setAutoCollect,
 	setEspFragments = setEspFragments,
 	setPlayerEsp = PE.set,
@@ -4489,10 +4520,10 @@ function VEH.tick()
 					end
 					-- Seated: drive forward with the game's own vehicle controller (gas pedal). No
 					-- teleporting; the game moves the vehicle with its wheels and physics. Above
-					-- VEH.CRUISE_SPEED the gas is released for a moment, so it only gains a little
-					-- speed.
+					-- State.vehicleSpeed (the Vehicle Speed slider) the gas is released for a moment,
+					-- so it only gains a little speed.
 					local okDrive, whyDrive
-					if speed > VEH.CRUISE_SPEED then
+					if speed > State.vehicleSpeed then
 						if VEH.throttle then
 							VEH.drive(false, true)
 						end
