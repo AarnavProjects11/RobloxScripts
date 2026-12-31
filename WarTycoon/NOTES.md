@@ -737,6 +737,47 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   could be spawned. Checked only: the script loads without errors, the BoatController of
   this server has SetTouchDrive, the water map above.
 
+## Auto Plane Help (new tab, 2026-12-31)
+
+- New tab "Auto Plane Help" (WindUI Icon "plane") between Auto Vehicle Help and Auto Kill
+  Help: toggle "Auto Spawn Planes" (saved `TycoonAutoSaved.autoPlane`, default OFF,
+  `TycoonAutoUI.setAutoPlane`), dropdown "Plane" (saved `TycoonAutoSaved.plane`, default
+  "P-51 Mustang", `TycoonAutoUI.setPlane`) and row "Plane status". No Keep Sitting / driving
+  toggle and no Turn Off Shield toggle, as the user asked: the plane is not driven or sat in.
+- PLANE table (top-level local): `PLANE.list` = configurations of
+  MountSpawnerContent.Plane (47 planes; LayoutOrder then name). State fields: autoPlane, plane,
+  planeStatus. Auto Farm pauses while State.autoPlane is on (main loop).
+- Spawner: `PurchasedObjects["Plane Hangar Frame"].PlaneSpawner.PlaneSpawner` (part with the
+  ProximityPrompt ActionText "Spawn", ObjectText "Planes"; its SpawnPoint is next to it).
+  `MountService.RE.SpawnMount(name)` spawns the model in Workspace["Game Systems"]
+  ["Plane Workspace"]: Owner = player name, MountType = Plane, ConfigName = PlaneConfig,
+  OriginalCFrame = the spawn CFrame, DespawnTimerDefault = 300 s; it replaces an older plane
+  of the player (live: Mount282 -> Mount284). Checked live: a fire from about 590 studs away
+  still spawned the plane at the base Plane Hangar SpawnPoint (Delta: 2082.1, 153.8, -2566.1).
+  MountInfoService.RF.PlayerOwnsMount/HasEnoughParts: P-51 Mustang = "Owned" (starter plane);
+  the others return the unlock they need (Operation, Gamepass, Trading, ...).
+- `planeTick` (own loop every 0.15 s): spawn now when Auto Spawn Planes is turned on or a new
+  plane is picked; after a respawn (new character) spawn again; when the model is destroyed
+  (`watchPlane`: Destroying / AncestryChanged) spawn again at once; "Waiting for Rebirth..."
+  while State.rebirthing; "Plane Hangar is not in your base. Buy Plane Hangar Frame in the
+  base first." when the base has no plane spawner; ownership check `boatSpawnAllowed(name)`
+  (the same check as boats/vehicles) -> "<name>: <why>. Pick a plane you own." and the reason is
+  kept (PLANE.refused / refusedWhy) instead of "was destroyed". `spawnPlaneNow`: teleport to the
+  PlaneSpawner part + 4 studs, fire SpawnMount, wait up to 2.5 s for a new model. Status
+  "Spawning <name>..." / "<name> spawned at the Plane Hangar", action "Spawning plane: ..." /
+  "Plane: <name> spawned", prints `[TycoonAuto] spawned plane <name>`,
+  `[TycoonAuto] plane <name> not spawned: <why>`.
+- Checked live 2026-12-31 (client 12976 TigerBlaze1285, base Delta with Plane Hangar Frame and
+  Runway, P-51 Mustang owned): Auto Spawn Planes on -> character at (2084, 153, -2568), new
+  P-51 Mustang at (2082, 144, -2566) (Mount292), status "P-51 Mustang spawned at the Plane
+  Hangar". Dropdown to F-22 Raptor (not owned) -> status "F-22 Raptor: blocked: Operation. Pick
+  a plane you own." (stayed, old plane kept); back to P-51 Mustang -> new plane (Mount293); off
+  -> "Off". Second run after the refused-status fix: Mount295 -> F-22 refused message held 3 s
+  -> P-51 Mustang Mount297 -> off, saved.autoPlane false, saved.plane "P-51 Mustang", character
+  put back. Console prints as above, no errors or warnings. The tab was not viewed on screen.
+  NOT tested live: the destroyed-plane respawn (watchPlane) and the "no Plane Hangar"
+  message (the plane cannot be destroyed from the client).
+
 ## FPS Boost (Misc tab, "FPS Boost" section)
 
 - New section "FPS Boost" at the end of the Misc tab: 7 saved toggles + row "FPS Boost
