@@ -665,6 +665,22 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   TycoonAutoHoldAngular. Off -> status "Off", both BodyMovers gone. On again -> new vehicle,
   stopped at d 597.0 (radius + 17.5) with the hold. saved.autoVehicle = true again (the
   user's own state). Console problems: none.
+- Vehicle Speed slider (Auto Vehicle Help tab, right under the Vehicle dropdown):
+  `vui.tab:Slider` "Vehicle Speed", 5 to 100 studs/s, Step 1, saved in
+  `TycoonAutoSaved.vehicleSpeed` (default 20), `State.vehicleSpeed`,
+  `TycoonAutoUI.setVehicleSpeed(v)`. `VEH.tick` compares the horizontal speed with
+  `State.vehicleSpeed` instead of the old fixed `VEH.CRUISE_SPEED` (removed). The slider only
+  caps the speed (gas off for a moment above it): the game still accelerates the vehicle
+  with its own engine.
+- Checked live 2026-12-31 (client 2620): setVehicleSpeed(10) -> State and saved 10, speed held
+  at 9 to 13 studs/s for the whole drive; setVehicleSpeed(20) -> 18 to 23 studs/s; while the
+  script drove, the user moved the slider to 39 in the panel -> saved.vehicleSpeed 39 and the
+  vehicle parked at d 599.3 (radius + 19.8). At 8 studs/s: 8 to 10 studs/s (the drive from
+  the garage to the shield edge takes about 34 s at 10 studs/s). My own label search did not
+  find the slider text (WindUI is not in PlayerGui), but the user's change to 39 came through
+  the slider callback. Low speed test: one record at 10 studs/s had extra spawns because the
+  new vehicle hit the old parked vehicle of the test setup (two MRZR Buggies at the stop
+  spot) - not a slider fault; after that only one vehicle existed.
 
 ## FPS Boost (Misc tab, "FPS Boost" section)
 
