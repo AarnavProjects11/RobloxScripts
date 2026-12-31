@@ -743,7 +743,13 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   Help: toggle "Auto Spawn Planes" (saved `TycoonAutoSaved.autoPlane`, default OFF,
   `TycoonAutoUI.setAutoPlane`), dropdown "Plane" (saved `TycoonAutoSaved.plane`, default
   "P-51 Mustang", `TycoonAutoUI.setPlane`) and row "Plane status". No Keep Sitting / driving
-  toggle and no Turn Off Shield toggle, as the user asked: the plane is not driven or sat in.
+  toggle (the plane is not driven or sat in). LATER (same day, user request): toggle "Turn Off
+  Shield with Auto Help" (PLANE.shield, same State.shieldOff; `setShieldOff` now moves
+  toggleShield, vui.shield, TANK.shield and PLANE.shield; `shieldTick` also works while
+  State.autoPlane is on). The script loaded with this toggle without errors. The live test of
+  shield-off under Auto Spawn Planes was NOT done: the client left War Tycoon before the test
+  (only `setShieldOff(false/true)` was seen live: State/saved change, status "Off (the shield is
+  not changed)").
 - PLANE table (top-level local): `PLANE.list` = configurations of
   MountSpawnerContent.Plane (47 planes; LayoutOrder then name). State fields: autoPlane, plane,
   planeStatus. Auto Farm pauses while State.autoPlane is on (main loop).
