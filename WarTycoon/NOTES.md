@@ -644,6 +644,27 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   0.0, dist 975.6) -> Auto Spawn Vehicles off -> status "Off". After the test the base shield
   was turned back on (Enable Shield prompt, 0.25 s) and the character put back; saved state
   restored: autoVehicle off, running off.
+- 2026-12-31 change - gentle drive and a real stop (the user: the vehicle accelerated too
+  much and stopped way after the shield). New values: VEH.SHIELD_MARGIN = 15, VEH.CRUISE_SPEED
+  = 20 studs/s. While seated the gas is released for a moment when the horizontal speed is
+  above VEH.CRUISE_SPEED and pressed again below it (`VEH.drive(false, true)` keeps the
+  "driving" print, so the pulses do not spam the console). `VEH.motion(vehicle)` -> position
+  and horizontal speed (PrimaryPart, or the first BasePart).
+- At the stop point (`VEH.parked`, dist >= radius + 15) the vehicle is held at rest:
+  `VEH.hold(vehicle)` puts a BodyVelocity "TycoonAutoHold" and a BodyAngularVelocity
+  "TycoonAutoHoldAngular" on the PrimaryPart and zeroes AssemblyLinearVelocity /
+  AssemblyAngularVelocity of the parts every tick. Reason: the ground outside can slope down;
+  with gas off the MRZR Buggy rolled on at 52 studs/s (live, 2026-12-31, pos (717, 182,
+  -2061), status already "stopped outside the base shield"). `VEH.releaseHold()` destroys the
+  two BodyMovers; it runs when Auto Spawn Vehicles is off, when a new vehicle is spawned and
+  in `destroy()`.
+- Checked live 2026-12-31 (client 2620, dome centre (971.2, 216.3, -2800.4), radius 579.5,
+  user's autoVehicle on): speed held at 18-23 studs/s from the garage (d 250) to the edge
+  (full throttle before); stop at d 595.0 (radius + 15.5) 20.9 s after Auto Spawn Vehicles
+  on, speed 0.0 and position unchanged for the next 5 s; PrimaryPart had TycoonAutoHold +
+  TycoonAutoHoldAngular. Off -> status "Off", both BodyMovers gone. On again -> new vehicle,
+  stopped at d 597.0 (radius + 17.5) with the hold. saved.autoVehicle = true again (the
+  user's own state). Console problems: none.
 
 ## FPS Boost (Misc tab, "FPS Boost" section)
 
