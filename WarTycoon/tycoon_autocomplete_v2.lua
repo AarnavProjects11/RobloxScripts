@@ -1578,6 +1578,10 @@ local VEH = {
 	sitPrinted = false,
 	drivePrinted = false,
 	throttle = false, -- the script holds the gas of the game's vehicle controller right now
+	parked = false, -- the vehicle left the base shield dome: the gas is released and stays off
+	parkedPrinted = false,
+	SHIELD_MARGIN = 20, -- studs past the dome edge where the vehicle stops
+	dome = nil, -- last seen own base shield dome: { ty = tycoon name, pos = centre, radius = studs }
 	spawnedName = nil, -- the name of the vehicle this tab spawned last
 	watched = nil,
 	watchConns = {},
@@ -2340,7 +2344,7 @@ vui.tab:Section({ Title = "Auto Vehicle Help" })
 
 vui.auto = vui.tab:Toggle({
 	Title = "Auto Spawn Vehicles",
-	Desc = "Go to the Vehicle Garage and spawn the chosen ground vehicle. Spawns it again after respawn or when it is destroyed. With Keep Sitting on, the character sits in it and drives it forward",
+	Desc = "Go to the Vehicle Garage and spawn the chosen ground vehicle. Spawns it again after respawn or when it is destroyed. With Keep Sitting on, the character sits in it and drives it out of the base shield, then stops there",
 	Value = State.autoVehicle,
 	Callback = function(v)
 		if not syncing then
@@ -2351,7 +2355,7 @@ vui.auto = vui.tab:Toggle({
 
 vui.sit = vui.tab:Toggle({
 	Title = "Keep Sitting in the Vehicle",
-	Desc = "After Auto Spawn Vehicles spawns the vehicle, sit in the driver seat and drive it forward (real driving with the gas of the game's vehicle, no teleporting). Turn it off to get out and stand next to the vehicle",
+	Desc = "After Auto Spawn Vehicles spawns the vehicle, sit in the driver seat and drive it forward out of the base shield, then stop (real driving with the gas of the game's vehicle, no teleporting). Turn it off to get out and stand next to the vehicle",
 	Value = State.vehicleSit,
 	Callback = function(v)
 		if not syncing then
@@ -4104,6 +4108,26 @@ function VEH.spawnerOf(ty)
 	return nil
 end
 
+-- The own base shield dome: its centre and its horizontal radius in studs (nil when there
+-- is no dome). The last dome seen is kept, so the drive limit also works while the shield
+-- is off or the dome part is hidden.
+function VEH.shieldDome(ty)
+	local ess = ty and ty:FindFirstChild("Essentials")
+	local shield = ess and ess:FindFirstChild("Shield")
+	local dome = shield and shield:FindFirstChild("Dome")
+	if dome and dome:IsA("BasePart") then
+		local radius = math.max(dome.Size.X, dome.Size.Z) / 2
+		if radius > 1 then
+			VEH.dome = { ty = ty.Name, pos = dome.Position, radius = radius }
+			return dome.Position, radius
+		end
+	end
+	if VEH.dome and ty and VEH.dome.ty == ty.Name then
+		return VEH.dome.pos, VEH.dome.radius
+	end
+	return nil, 0
+end
+
 -- Our models of this vehicle name (a set: model = its workspace). Light vehicles live in
 -- Vehicle Workspace, tanks in Tank Workspace; both carry Owner = player name.
 function VEH.our(name)
@@ -4306,6 +4330,8 @@ function VEH.tick()
 		VEH.lastChar = lp.Character
 		VEH.sitPrinted = false
 		VEH.drivePrinted = false
+		VEH.parked = false
+		VEH.parkedPrinted = false
 		VEH.spawnedName = nil
 		State.vehicleStatus = "Off"
 		if not State.running and string.sub(State.action, 1, 8) == "Vehicle:" then
@@ -4336,6 +4362,30 @@ function VEH.tick()
 		if vehicle then
 			if alive and State.vehicleSit then
 				if hum.SeatPart and hum.SeatPart:IsDescendantOf(vehicle) then
+					-- Out of the base shield dome: let go of the gas and stay stopped.
+					if not VEH.parked then
+						local domeCenter, domeRadius = VEH.shieldDome(getTycoon())
+						if domeCenter then
+							local p = vehicle:GetPivot().Position
+							if Vector3.new(p.X - domeCenter.X, 0, p.Z - domeCenter.Z).Magnitude >= domeRadius + VEH.SHIELD_MARGIN then
+								VEH.parked = true
+							end
+						end
+					end
+					if VEH.parked then
+						if VEH.throttle then
+							VEH.drive(false)
+						end
+						State.vehicleStatus = name .. " stopped outside the base shield"
+						if not State.running then
+							State.action = "Vehicle: stopped outside the base shield"
+						end
+						if not VEH.parkedPrinted then
+							VEH.parkedPrinted = true
+							print("[TycoonAuto] stopped " .. name .. " outside the base shield")
+						end
+						return
+					end
 					-- Seated: drive forward with the game's own vehicle controller (gas pedal). No
 					-- teleporting; the game moves the vehicle with its wheels and physics.
 					local okDrive, whyDrive = VEH.drive(true)
@@ -4455,6 +4505,8 @@ function VEH.tick()
 		VEH.refusedWhy = nil
 		VEH.sitPrinted = false
 		VEH.drivePrinted = false
+		VEH.parked = false
+		VEH.parkedPrinted = false
 		VEH.spawnedName = name
 		State.vehicleStatus = name .. " spawned at the Garage"
 		if not State.running then
