@@ -2254,7 +2254,7 @@ toggleBoat = help:Toggle({
 
 toggleSit = help:Toggle({
 	Title = "Keep Sitting in the Boat",
-	Desc = "After Auto Spawn Boats spawns the boat, stay in the seat. Turn it off to jump out and stand on the dock",
+	Desc = "After Auto Spawn Boats spawns the boat, stay in the seat and drive the boat out of the base shield, then stop (real driving with the boat controls of the game, no teleporting). Turn it off to jump out and stand on the dock",
 	Value = State.sitInBoat,
 	Callback = function(v)
 		if not syncing then
@@ -2466,7 +2466,7 @@ kui.tab:Section({ Title = "Auto Kill Help" })
 
 kui.toggle = kui.tab:Toggle({
 	Title = "Teleport Far From Base After Death",
-	Desc = "After you respawn, teleport out of the shield, so the spawn protection goes away fast. When downed, resets the character, then teleports again after respawn. It teleports to the default place below, or to the chosen player when TP to Player is on. Auto Farm pauses while it is on",
+	Desc = "After you respawn, teleport out of the shield, so the spawn protection goes away fast. With Turn Off Shield with Auto Help off (the shield stays on), the character goes just outside the shield; otherwise far from the base. When downed, resets the character, then teleports again after respawn. It teleports to the default place below, or to the chosen player when TP to Player is on. Auto Farm pauses while it is on",
 	Value = State.autoKillHelp,
 	Callback = function(v)
 		if not syncing then
@@ -2503,8 +2503,8 @@ kui.player = kui.tab:Dropdown({
 
 kui.place = kui.tab:Input({
 	Title = "Default Place",
-	Desc = "Where to teleport after death when TP to Player is off: x, y, z. Leave it empty for the far spot outside the base shield",
-	Placeholder = "x, y, z (empty = far from base)",
+	Desc = "Where to teleport after death when TP to Player is off: x, y, z. Leave it empty for the spot outside the base shield: just outside the shield when the shield stays on, else far from the base",
+	Placeholder = "x, y, z (empty = outside the shield)",
 	Value = State.tpDefaultPlace,
 	Callback = function(text)
 		if not syncing and text ~= State.tpDefaultPlace then
@@ -3087,10 +3087,15 @@ end
 --     teleporting while the character is more than kui.FOLLOW_DIST studs from that player
 --     (FOLLOW_GAP s between two follow teleports), so the character stays with the player.
 --   * TP to Player off: to the default place. When Default Place is typed ("x, y, z") the
---     character goes to that point; when it is empty, to one far ground spot: outside every
---     base shield dome, about 1000 studs from the own base dome centre (the dome radius is
---     580), not on water or ice. The spot is found once for the own base and is the same
---     after every respawn.
+--     character goes to that point. When it is empty:
+--       - Turn Off Shield with Auto Help off and the base shield is on: to a ground spot just
+--         outside the own base shield (dome radius + 15 studs). With the shield on, the spawn
+--         protection is gone as soon as the character leaves the shield (found in game
+--         2026-12-31).
+--       - Otherwise (shield off or the helper turns it off): to one far ground spot: outside
+--         every base shield dome, about 1000 studs from the own base dome centre (the dome
+--         radius is 580), not on water or ice.
+--     Both spots are found once for the own base and are the same after every respawn.
 -- When downed, the character is reset at once (same as Reset Character When Downed: Hold X -
 -- Give Up); after the respawn the new character is teleported again. The Auto Farm cycle
 -- pauses while Auto Kill Help or TP to Player is on. Runs in the Auto Respawn loop (every
@@ -3170,6 +3175,87 @@ local function killHelpSpot(ty)
 	return spot
 end
 
+-- The spot just outside the own base shield: on the ground, dome radius + kui.EDGE_MARGIN
+-- studs from the dome centre. The search starts on the side of the character and goes round.
+-- Used when the base shield stays on (see above). nil when no ground spot was found.
+kui.EDGE_MARGIN = 15
+function kui.edgeSpot(ty)
+	local ess = ty:FindFirstChild("Essentials")
+	local shield = ess and ess:FindFirstChild("Shield")
+	local dome = shield and shield:FindFirstChild("Dome")
+	if not (dome and dome:IsA("BasePart")) then
+		return nil
+	end
+	local center = dome.Position
+	local radius = math.max(dome.Size.X, dome.Size.Z) / 2
+	if radius <= 1 then
+		return nil
+	end
+	local key = string.format("%d,%d,%.1f", math.floor(center.X), math.floor(center.Z), radius)
+	if kui.edgeCache and kui.edgeKey == key then
+		return kui.edgeCache
+	end
+	local others = {}
+	local root = workspace:FindFirstChild("Tycoon")
+	root = root and root:FindFirstChild("Tycoons")
+	if root then
+		for _, other in ipairs(root:GetChildren()) do
+			if other ~= ty then
+				local oess = other:FindFirstChild("Essentials")
+				local oshield = oess and oess:FindFirstChild("Shield")
+				local odome = oshield and oshield:FindFirstChild("Dome")
+				if odome and odome:IsA("BasePart") then
+					others[#others + 1] = { pos = odome.Position, radius = math.max(odome.Size.X, odome.Size.Z) / 2 }
+				end
+			end
+		end
+	end
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Exclude
+	if lp.Character then
+		rp.FilterDescendantsInstances = { lp.Character }
+	end
+	local startAng = 0
+	do
+		local _, hrp = getChar()
+		if hrp then
+			local hx, hz = hrp.Position.X - center.X, hrp.Position.Z - center.Z
+			if hx * hx + hz * hz > 1 then
+				startAng = math.atan2(hz, hx)
+			end
+		end
+	end
+	local dist = radius + kui.EDGE_MARGIN
+	local topY = center.Y - 20 -- the ground is below the dome centre; taller things are not used
+	local spot = nil
+	for i = 0, 23 do
+		local ang = startAng + math.rad(i * KILL_HELP_STEP)
+		local x = center.X + math.cos(ang) * dist
+		local z = center.Z + math.sin(ang) * dist
+		local ok = true
+		for _, d in ipairs(others) do
+			if Vector3.new(x - d.pos.X, 0, z - d.pos.Z).Magnitude < d.radius + 10 then
+				ok = false
+				break
+			end
+		end
+		if ok then
+			local hit = workspace:Raycast(Vector3.new(x, topY, z), Vector3.new(0, -1600, 0), rp)
+			if hit and hit.Material ~= Enum.Material.Water and hit.Material ~= Enum.Material.ForceField then
+				local nm = hit.Instance.Name:lower()
+				if not (nm:find("water") or nm:find("ice")) and hit.Position.Y < topY - 1 then
+					spot = Vector3.new(x, hit.Position.Y + 4, z)
+					break
+				end
+			end
+		end
+	end
+	if spot then
+		kui.edgeCache, kui.edgeKey = spot, key
+	end
+	return spot
+end
+
 local function killHelpTick()
 	if kui.redo then
 		kui.redo = false
@@ -3244,9 +3330,12 @@ local function killHelpTick()
 		end
 		return
 	end
-	-- TP to Player off: the default place (typed place, or the far-from-base spot).
+	-- TP to Player off: the default place (typed place), otherwise outside the base shield:
+	-- just outside the shield when it stays on (Turn Off Shield with Auto Help off and the shield
+	-- is on), else the far-from-base spot.
 	local spot = nil
 	local custom = false
+	local near = false
 	if State.tpDefaultPlace ~= "" then
 		local dx, dy, dz = string.match(State.tpDefaultPlace, "^([%-%d%.]+)[%s,]+([%-%d%.]+)[%s,]+([%-%d%.]+)$")
 		if dx and dy and dz then
@@ -3257,25 +3346,36 @@ local function killHelpTick()
 	local badPlace = State.tpDefaultPlace ~= "" and not custom
 	if not spot then
 		local ty = getTycoon()
-		spot = ty and killHelpSpot(ty)
+		if ty then
+			if not State.shieldOff and ty:GetAttribute("ShieldActive") == true then
+				spot = kui.edgeSpot(ty)
+				near = spot ~= nil
+			end
+			if not spot then
+				spot = killHelpSpot(ty)
+			end
+		end
 	end
 	if not spot then
-		State.killHelpStatus = "No far spot found."
+		State.killHelpStatus = "No spot outside the shield found."
 		return
 	end
 	local spotText = string.format("(%d, %d, %d)", math.floor(spot.X), math.floor(spot.Y), math.floor(spot.Z))
+	local placeName = near and "outside the shield" or "far from the base"
+	local placeAt = (near and "Outside the shield at " or "Far from the base at ")
+	local placeTo = near and "outside the shield " or "far from the base "
 	if badPlace then
-		State.killHelpStatus = "Default place is not x, y, z. Far from the base at " .. spotText
+		State.killHelpStatus = "Default place is not x, y, z. " .. placeAt .. spotText
 	elseif killHelpChar == char then
-		State.killHelpStatus = (custom and "At the default place " or "Far from the base at ") .. spotText
+		State.killHelpStatus = (custom and "At the default place " or placeAt) .. spotText
 		if State.running then
-			State.action = "Auto Kill Help: far from the base"
+			State.action = "Auto Kill Help: " .. placeName
 		end
 		return
 	end
 	if badPlace and killHelpChar == char then
 		if State.running then
-			State.action = "Auto Kill Help: far from the base"
+			State.action = "Auto Kill Help: " .. placeName
 		end
 		return
 	end
@@ -3286,13 +3386,13 @@ local function killHelpTick()
 	hrp.CFrame = CFrame.new(spot)
 	killHelpChar = char
 	if not badPlace then
-		State.killHelpStatus = (custom and "Teleported to the default place " or "Teleported far from the base at ") .. spotText
+		State.killHelpStatus = (custom and "Teleported to the default place " or ("Teleported " .. placeTo .. "at ")) .. spotText
 	end
 	if State.running then
-		State.action = "Auto Kill Help: far from the base"
+		State.action = "Auto Kill Help: " .. placeName
 	end
 	if not badPlace then
-		print("[TycoonAuto] kill help: teleported " .. (custom and "to the default place " or "far from the base ") .. spotText)
+		print("[TycoonAuto] kill help: teleported " .. (custom and "to the default place " or placeTo) .. spotText)
 	end
 end
 
@@ -3963,6 +4063,12 @@ end
 -- One step of Auto Spawn Boats, called from its own loop.
 local function boatTick()
 	if not State.autoBoat then
+		if VEH.boatDrivePrinted then
+			VEH.boatDrive(0, 0)
+		end
+		VEH.boatParked = false
+		VEH.boatParkedPrinted = false
+		VEH.boatDrivePrinted = false
 		boatNeed = false
 		boatLastChar = lp.Character
 		State.boatStatus = "Off"
@@ -3992,13 +4098,60 @@ local function boatTick()
 			if alive and State.sitInBoat then
 				local seat = hum.SeatPart
 				if seat and seat:IsDescendantOf(ourBoat) then
-					State.boatStatus = "Sitting in " .. name .. " at the Dock"
+					-- Seated: drive the boat forward out of the base shield with the game's own boat
+					-- controller (the boat physics of the game; no teleporting). The bow is steered to
+					-- the line from the dome centre through the boat (the outward radial), which is
+					-- open water. Above State.vehicleSpeed the gas is released for a moment.
+					local pos, speed = VEH.motion(ourBoat)
+					local domeCenter, domeRadius = VEH.shieldDome(getTycoon())
+					local dist, dx, dz = nil, nil, nil
+					if domeCenter and pos then
+						dx, dz = pos.X - domeCenter.X, pos.Z - domeCenter.Z
+						dist = math.sqrt(dx * dx + dz * dz)
+					end
+					if not VEH.boatParked and dist and dist >= domeRadius + VEH.SHIELD_MARGIN then
+						VEH.boatParked = true
+					end
+					if VEH.boatParked then
+						VEH.boatDrive(0, 0)
+						State.boatStatus = name .. " stopped outside the base shield"
+						if not State.running then
+							State.action = "Boat: stopped outside the base shield"
+						end
+						if not VEH.boatParkedPrinted then
+							VEH.boatParkedPrinted = true
+							print("[TycoonAuto] stopped " .. name .. " outside the base shield")
+						end
+						return
+					end
+					local gas, steer = 1, 0
+					if dx then
+						local ang = VEH.angleTo(ourBoat, dx, dz)
+						steer = math.clamp(-ang * 1.5, -1, 1)
+						if math.abs(ang) > 0.6 then
+							gas = 0.4 -- turn first, then go
+						elseif speed > State.vehicleSpeed then
+							gas = 0
+						end
+					elseif speed > State.vehicleSpeed then
+						gas = 0
+					end
+					local okBoat, whyBoat = VEH.boatDrive(gas, steer)
+					if okBoat then
+						State.boatStatus = "Driving " .. name
+					else
+						State.boatStatus = "Sitting in " .. name .. " (cannot drive: " .. tostring(whyBoat) .. ")"
+					end
 					if not State.running then
-						State.action = "Boat: sitting in " .. name
+						State.action = "Boat: driving " .. name
 					end
 					if not boatSitPrinted then
 						boatSitPrinted = true
 						print("[TycoonAuto] sitting in " .. name)
+					end
+					if okBoat and not VEH.boatDrivePrinted then
+						VEH.boatDrivePrinted = true
+						print("[TycoonAuto] driving " .. name)
 					end
 					return
 				end
@@ -4053,6 +4206,9 @@ local function boatTick()
 		boatRetryAt = os.clock() + BOAT_RESPAWN_MIN
 		boatLastError = nil
 		boatSitPrinted = false
+		VEH.boatParked = false
+		VEH.boatParkedPrinted = false
+		VEH.boatDrivePrinted = false
 		State.boatStatus = name .. " spawned at the Dock"
 		if not State.running then
 			State.action = "Boat: " .. name .. " spawned"
@@ -4392,6 +4548,65 @@ function VEH.motion(vehicle)
 	end
 	local v = part.AssemblyLinearVelocity
 	return part.Position, Vector3.new(v.X, 0, v.Z).Magnitude
+end
+
+-- Signed angle (radians) from the model's horizontal facing to the horizontal direction
+-- (dx, dz): positive when that direction is to the left, negative when it is to the right.
+function VEH.angleTo(model, dx, dz)
+	local lk = model:GetPivot().LookVector
+	local lx, lz = lk.X, lk.Z
+	local m = math.sqrt(lx * lx + lz * lz)
+	local wm = math.sqrt(dx * dx + dz * dz)
+	if m < 1e-3 or wm < 1e-3 then
+		return 0
+	end
+	lx, lz = lx / m, lz / m
+	dx, dz = dx / wm, dz / wm
+	return math.atan2(lz * dx - lx * dz, lx * dx + lz * dz)
+end
+
+-- The game's boat sub-controller (ThrottleForward, SetTouchDrive). nil when not reachable.
+function VEH.boatController()
+	local pk = ReplicatedStorage:FindFirstChild("Packages")
+	local knitModule = pk and pk:FindFirstChild("Knit")
+	if not knitModule then
+		return nil
+	end
+	local ok, Knit = pcall(require, knitModule)
+	if not ok or type(Knit) ~= "table" or type(Knit.GetController) ~= "function" then
+		return nil
+	end
+	local okM, mc = pcall(function()
+		return Knit.GetController("MountController")
+	end)
+	if not okM or type(mc) ~= "table" or type(mc.GetSubController) ~= "function" then
+		return nil
+	end
+	local okS, vc = pcall(function()
+		return mc:GetSubController("BoatController")
+	end)
+	if okS and type(vc) == "table" and type(vc.SetTouchDrive) == "function" then
+		return vc
+	end
+	return nil
+end
+
+-- Boat drive input with the game's boat controller: gas 0 (coast / brake) to 1 (full forward),
+-- steer -1 (left) to 1 (right). This is the touch-drive input the controller reads every step
+-- (SetTouchDrive); the boat physics of the game moves the boat - the script never sets its
+-- CFrame or velocity.
+function VEH.boatDrive(gas, steer)
+	local vc = VEH.boatController()
+	if not vc then
+		return false, "boat controller not found"
+	end
+	local ok, err = pcall(function()
+		vc:SetTouchDrive(gas, steer)
+	end)
+	if not ok then
+		return false, tostring(err)
+	end
+	return true
 end
 
 -- Hold the vehicle at rest at the stop point outside the base shield. The ground there can
