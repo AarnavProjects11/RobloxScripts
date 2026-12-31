@@ -823,3 +823,50 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   toggles ended off; the user's own saved autoVehicle was not changed. FPS before/after each
   toggle was not compared (the client ran at about 35-63 FPS); the object counts are the
   check. The section was not viewed on screen.
+
+## Auto Tank Help (new tab, 2026-12-31)
+
+- New tab "Auto Tank Help" (WindUI Icon "shield") between Auto Vehicle Help and Auto Plane Help:
+  toggle "Auto Spawn Tanks" (saved `TycoonAutoSaved.autoTank`, default OFF,
+  `TycoonAutoUI.setAutoTank`), toggle "Keep Sitting in the Tank" (saved `TycoonAutoSaved.tankSit`,
+  default ON, `TycoonAutoUI.setTankSit`), toggle "Turn Off Shield with Auto Help" (the same
+  `State.shieldOff` as the boat and vehicle tabs: `setShieldOff` moves toggleShield, vui.shield
+  and TANK.shield), dropdown "Tank" (saved `TycoonAutoSaved.tank`, default "M4 Sherman",
+  `TycoonAutoUI.setTank`) and row "Tank status". No Vehicle Speed slider in this tab (the
+  driving uses State.vehicleSpeed from the Auto Vehicle Help tab).
+- The tank is the same code as Auto Spawn Vehicles: `VEH.tick` runs for the active kind
+  (`VEH.kind` "vehicle" or "tank"; `VEH.kinds` holds the State field names and the words of
+  each kind). Auto Spawn Vehicles wins when both toggles are on; the other status is "Off".
+  Auto Farm pauses and `shieldTick` works while State.autoTank is on.
+- TANK table (top-level local): `TANK.list` = configurations of MountSpawnerContent.Tank (38
+  tanks; LayoutOrder then name), TANK.toggle / sit / shield / dropdown / status = the widgets.
+  State fields: autoTank, tankSit, tank, tankStatus.
+- Spawner: `PurchasedObjects.TankGarageUpgrade1.Spawner.CarSpawner` (part with the
+  ProximityPrompt ActionText "Spawn", ObjectText "Tanks"; live: 2445.2, 149.3, -2326.8 in base
+  Delta). Without TankGarageUpgrade1: "Tank Garage is not in your base. Buy Tank Garage in the
+  base first." (Auto Buy Garage buys Tank Garage too).
+- Tank facts (live): `MountService.RE.SpawnMount("M4 Sherman")` spawns M4 Sherman in
+  Workspace["Game Systems"]["Tank Workspace"] at (2433.1, 144.7, -2306.6) (attrs MountType =
+  Tank, ConfigName = TankConfig, Owner, DespawnTimerDefault = 300 s); it replaces an older tank
+  of the player. It has a DriveSeat (VehicleSeat) with a "Drive" prompt. PlayerOwnsMount: M4
+  Sherman = "Owned" (HasEnoughParts true); the other 37 tanks are locked (AbramsX = Gamepass,
+  M1 Abrams = Operation, T-72 = Purchase, ...). The game's TankController (MountController:
+  GetSubController("TankController"), same Throttle(bool) call as VehicleController) drives it.
+- Checked live 2026-12-31 (client 12976 TigerBlaze1285, base Delta with Tank Garage bought, M4
+  Sherman owned, dome centre (2498.2, 216.3, -2537.5), R 579.5, shield already off,
+  vehicleSpeed 39): Auto Spawn Tanks on -> t=1 "Spawning M4 Sherman...", t=2 "Sitting in M4
+  Sherman...", t=4 "Driving M4 Sherman" (seated in DriveSeat), t=23 "M4 Sherman stopped outside
+  the base shield" at (2252.3, 143.2, -1987.6), 602.4 from the dome centre (R+15 = 594.5). After
+  4 s the tank was still held (speed 0.00, 616.7 from centre). Pick AbramsX -> "AbramsX:
+  blocked: Gamepass. Pick a tank you own." (kept, other tank untouched); pick M4 Sherman -> new
+  tank spawned at the tank garage, sat, drove out and stopped again (t=23, 606.6 from centre);
+  off -> "Off", action "Idle", saved.autoTank false, saved.tank "M4 Sherman", character put
+  back at (2428.7, 148.1, -2299.4). Prints: `[TycoonAuto] spawned tank M4 Sherman`, `sitting in
+  M4 Sherman`, `driving M4 Sherman`, `stopped M4 Sherman outside the base shield`, `tank AbramsX
+  not spawned: blocked: Gamepass`; no console errors or warnings.
+- Auto Spawn Vehicles was checked again after the change (same client): MRZR Buggy spawned at
+  the Vehicle Garage, sat, drove out, stopped at 594.7 from the centre (R+15 = 594.5), held at
+  speed 0.00 after 3 s; off -> "Off" (tank status also "Off"), saved values unchanged,
+  character put back. The tab was not viewed on screen. NOT tested live: the "Tank Garage is
+  not in your base" message and the destroyed-tank respawn (the tank cannot be destroyed from
+  the client).
