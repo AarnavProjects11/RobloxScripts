@@ -644,3 +644,49 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   0.0, dist 975.6) -> Auto Spawn Vehicles off -> status "Off". After the test the base shield
   was turned back on (Enable Shield prompt, 0.25 s) and the character put back; saved state
   restored: autoVehicle off, running off.
+
+## FPS Boost (Misc tab, "FPS Boost" section)
+
+- New section "FPS Boost" at the end of the Misc tab: 7 saved toggles + row "FPS Boost
+  status" (FPS now + the active changes, e.g. "FPS 49 | On: No Textures and Decals"). Saved in
+  `TycoonAutoSaved.fpShadows, fpLights, fpTextures, fpParticles, fpPost, fpTerrain, fpRender`
+  (all default OFF). `TycoonAutoUI.setFpBoost(key, on)` changes one; `TycoonAutoUI.state.fb`
+  is the FB table (State.fb). Saved toggles are applied again after a reload.
+- Made from the user's reference script scriptblox.com/raw/Universal-Script-FPS-boost-30292
+  (RunService:Set3dRenderingEnabled(false) + hide GUIs) and other FPS boost scripts:
+  GRIPPERTV / milkteaaa FPS-Booster (GlobalShadows off, terrain water 0), notextures-roblox,
+  TheMK01/Roblox-FPS-Optimizer (Decal/Texture transparency 1, ParticleEmitter/Trail/Beam/
+  Smoke/Fire/Sparkles off, post-processing off, light shadows off).
+- Toggles (FB.RULES: class -> property -> low value; obj:IsA(class)):
+  * No Shadows: BasePart.CastShadow = false, Light.Shadows = false.
+  * No Lights: Light.Enabled = false (PointLight, SpotLight, SurfaceLight).
+  * No Textures and Decals: Decal / Texture .Transparency = 1.
+  * No Particles and Effects: ParticleEmitter / Trail / Beam / Fire / Smoke / Sparkles /
+    Highlight .Enabled = false.
+  * No Post-Processing: BloomEffect, BlurEffect, DepthOfFieldEffect, SunRaysEffect,
+    ColorCorrectionEffect .Enabled = false and Atmosphere.Density = 0 (Lighting descendants).
+  * Low Water: Terrain.WaterWaveSize / WaterWaveSpeed / WaterReflectance = 0.
+  * Freeze Game View (no 3D rendering): RunService:Set3dRenderingEnabled(false). The GUIs are
+    NOT hidden (unlike the reference script) so the panel stays usable.
+- Every change is local and reversible: the old value of each property is saved per instance
+  in FB.save[key] and written back when its toggle goes off, or when the script is destroyed
+  (FB.stopAll). No instance is destroyed. workspace.DescendantAdded (+ Lighting.
+  DescendantAdded for fpPost) applies the active rules to new objects.
+- Not available in this executor (checked live): no settings(), no RenderSettings, no
+  UserGameSettings (game:GetService("UserSettings") is nil), no sethiddenproperty, no
+  setfpscap - so no graphics quality level switch, no Terrain Decoration switch and no FPS
+  cap. RunService.Set3dRenderingEnabled is a function. workspace.InterpolationThrottling is
+  readable and writable but not used.
+- Code: all in a do block at the end of the file (FB table) so it needs no new top-level local
+  (the chunk has 194 top-level locals, limit 200; the do block adds FB + the loop vars).
+- Live check 2026-12-31 (client 2620, Bacon_YT2737, placeId 4639625707, 52900 workspace
+  descendants, GetDescendants() scan 0.13 s): Textures on -> 1351/1351 decals + textures
+  hidden, off -> 318 (same as before); Particles on -> 1144/1145 effects off, off -> 476;
+  Lights on -> 752/752 lights off, off -> 297; Shadows on -> 0/28624 parts cast, off ->
+  3368; Post on -> 8 post effects off + Atmosphere density 0, off -> 2 on / 6 off + density
+  0.2; Water on -> 0 / 0 / 0, off -> 0.15 / 10 / 0.9; Freeze Game View on -> FB.render true,
+  off -> false. Panel texts found: FPS Boost, FPS Boost status and all 7 toggle titles. Saved
+  fpTerrain on -> reload -> applied again (wave 0, "On: Low Water") -> off -> restored. All
+  toggles ended off; the user's own saved autoVehicle was not changed. FPS before/after each
+  toggle was not compared (the client ran at about 35-63 FPS); the object counts are the
+  check. The section was not viewed on screen.
