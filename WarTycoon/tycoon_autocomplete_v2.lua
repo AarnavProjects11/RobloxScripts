@@ -1,12 +1,13 @@
 --[[
 	War Tycoon - base auto-complete script with GUI (placeId 4639625707) - v2
-	v2: panel built with WindUI (https://github.com/Footagesus/WindUI). It has six tabs:
+	v2: panel built with WindUI (https://github.com/Footagesus/WindUI). It has seven tabs:
 	"Auto Farm" (all controls and status), "Auto Boat Help" (boat toggles, boat status, shield
 	options), "Auto Vehicle Help" (ground vehicle toggles, vehicle status and the same options
-	for ground vehicles), "Auto Plane Help" (plane spawn toggle, plane dropdown, plane status;
-	the plane is not driven and there is no shield option), "Misc" (Auto Collect, ESP for Cosmic
-	Fragments, Player ESP, FPS Boost) and "Auto Kill Help" (teleport after death: far from the
-	base or a default place, or TP to a player).
+	for ground vehicles), "Auto Tank Help" (tank spawn toggle, tank dropdown, tank status and
+	the same options for tanks at the Tank Garage), "Auto Plane Help" (plane spawn toggle, plane
+	dropdown, plane status; the plane is not driven and there is no shield option), "Misc" (Auto
+	Collect, ESP for Cosmic Fragments, Player ESP, FPS Boost) and "Auto Kill Help" (teleport
+	after death: far from the base or a default place, or TP to a player).
 	The old script (tycoon_autocomplete.lua) stays as it is; this file is the v2 copy.
 	Built from the earlier session's reversed findings:
 
@@ -118,6 +119,10 @@ local State = {
 	vehicleStatus = "Off", -- Auto Vehicle Help tab: what Auto Spawn Vehicles is doing (or why it waits)
 	vehicle = (type(saved.vehicle) == "string" and saved.vehicle ~= "") and saved.vehicle or "MRZR Buggy", -- ground vehicle for Auto Spawn Vehicles
 	vehicleSpeed = math.clamp(tonumber(saved.vehicleSpeed) or 20, 5, 100), -- Auto Vehicle Help tab: speed cap while it drives out (studs/s)
+	autoTank = saved.autoTank == true, -- Auto Tank Help tab: spawn the chosen tank at the Tank Garage
+	tankSit = saved.tankSit ~= false, -- Auto Tank Help tab: sit in the tank's driver seat and stay there
+	tank = (type(saved.tank) == "string" and saved.tank ~= "") and saved.tank or "M4 Sherman", -- tank for Auto Spawn Tanks
+	tankStatus = "Off", -- Auto Tank Help tab: what Auto Spawn Tanks is doing (or why it waits)
 	autoPlane = saved.autoPlane == true, -- Auto Plane Help tab: spawn the chosen plane at the Plane Hangar
 	plane = (type(saved.plane) == "string" and saved.plane ~= "") and saved.plane or "P-51 Mustang", -- plane for Auto Spawn Planes
 	planeStatus = "Off", -- Auto Plane Help tab: what Auto Spawn Planes is doing (or why it waits)
@@ -1608,6 +1613,13 @@ local VEH = {
 	SEAT_WAIT = 3, -- seconds to wait for the game to put the character in the seat
 	list = {},
 	set = {},
+	-- Auto Spawn Vehicles and Auto Spawn Tanks are the same code (VEH.tick). kind: the active
+	-- one; kinds: the State field names and the words of each kind.
+	kind = "vehicle",
+	kinds = {
+		vehicle = { auto = "autoVehicle", sit = "vehicleSit", name = "vehicle", status = "vehicleStatus", word = "Vehicle", one = "vehicle", garage = "Vehicle Garage", at = "the Garage", garagePart = "VehicleGarageUpgrade1", partName = "SpawnPos" },
+		tank = { auto = "autoTank", sit = "tankSit", name = "tank", status = "tankStatus", word = "Tank", one = "tank", garage = "Tank Garage", at = "the Tank Garage", garagePart = "TankGarageUpgrade1", partName = "CarSpawner" },
+	},
 }
 
 function VEH.names()
@@ -1667,6 +1679,75 @@ function VEH.index(name)
 	return 1
 end
 State.vehicle = VEH.pick()
+
+-- Tanks for the Auto Tank Help tab (TANK): every configuration of MountSpawnerContent.Tank (the
+-- tanks of the Tank Garage). TANK.list: the dropdown names; TANK.toggle / sit / shield /
+-- dropdown / status: the tab widgets. The tank uses the ground mount helper (VEH, kind "tank").
+local TANK = {
+	tab = nil,
+	toggle = nil,
+	sit = nil,
+	shield = nil,
+	dropdown = nil,
+	status = nil,
+	lastStatus = "Off",
+	list = {},
+	set = {},
+}
+
+function TANK.names()
+	local out = {}
+	local cfg = ReplicatedStorage:FindFirstChild("Configurations")
+	local content = cfg and cfg:FindFirstChild("Content")
+	local msc = content and content:FindFirstChild("MountSpawnerContent")
+	local cat = msc and msc:FindFirstChild("Tank")
+	if cat then
+		local items = {}
+		for _, m in ipairs(cat:GetChildren()) do
+			if m:IsA("Configuration") then
+				items[#items + 1] = { name = m.Name, order = tonumber(m:GetAttribute("LayoutOrder")) or 999 }
+			end
+		end
+		table.sort(items, function(a, b)
+			if a.order ~= b.order then
+				return a.order < b.order
+			end
+			return a.name < b.name
+		end)
+		for _, it in ipairs(items) do
+			out[#out + 1] = it.name
+		end
+	end
+	if #out == 0 then
+		out[1] = "M4 Sherman"
+	end
+	return out
+end
+
+TANK.list = TANK.names()
+for _, n in ipairs(TANK.list) do
+	TANK.set[n] = true
+end
+
+function TANK.pick()
+	if TANK.set[State.tank] then
+		return State.tank
+	end
+	if TANK.set["M4 Sherman"] then
+		return "M4 Sherman"
+	end
+	return TANK.list[1] or "M4 Sherman"
+end
+
+function TANK.index(name)
+	for i, n in ipairs(TANK.list) do
+		if n == name then
+			return i
+		end
+	end
+	return 1
+end
+State.tank = TANK.pick()
 
 -- Planes for the Auto Plane Help tab (PLANE): every configuration of MountSpawnerContent.Plane
 -- (the aircraft of the Plane Hangar). PLANE.need: Auto Spawn Planes must spawn the plane now;
@@ -1894,6 +1975,51 @@ function vui.setVehicleSit(on)
 	if vui.sit and not syncing then
 		syncing = true
 		pcall(vui.sit.Set, vui.sit, on)
+		syncing = false
+	end
+end
+
+-- Auto Spawn Tanks (Auto Tank Help tab): the tank uses the same ground mount helper (VEH) as
+-- the vehicles (kind "tank"): it spawns at the Tank Garage (VEH.tick).
+function vui.setAutoTank(on)
+	on = on and true or false
+	State.autoTank = on
+	saved.autoTank = on
+	if on then
+		VEH.need = true
+		VEH.retryAt = 0
+	end
+	if TANK.toggle and not syncing then
+		syncing = true
+		pcall(TANK.toggle.Set, TANK.toggle, on)
+		syncing = false
+	end
+end
+
+-- Keep Sitting in the Tank: after Auto Spawn Tanks spawns the tank, go to the driver seat and
+-- fire its Drive prompt, then stay in the seat.
+function vui.setTankSit(on)
+	on = on and true or false
+	State.tankSit = on
+	saved.tankSit = on
+	if TANK.sit and not syncing then
+		syncing = true
+		pcall(TANK.sit.Set, TANK.sit, on)
+		syncing = false
+	end
+end
+
+function vui.setTank(name)
+	if type(name) ~= "string" or not TANK.set[name] then
+		return
+	end
+	State.tank = name
+	saved.tank = name
+	VEH.need = true
+	VEH.retryAt = 0
+	if TANK.dropdown and not syncing then
+		syncing = true
+		pcall(TANK.dropdown.Select, TANK.dropdown, name)
 		syncing = false
 	end
 end
@@ -2129,7 +2255,7 @@ local function setShieldOff(on)
 	saved.shieldOff = on
 	shieldRetryAt = 0
 	if not syncing then
-		for _, w in ipairs({ toggleShield, vui.shield }) do
+		for _, w in ipairs({ toggleShield, vui.shield, TANK.shield }) do
 			if w then
 				syncing = true
 				pcall(w.Set, w, on)
@@ -2567,6 +2693,61 @@ vui.status = vui.tab:Paragraph({ Title = "Vehicle status", Desc = "Off" })
 vui.shieldStatus = vui.tab:Paragraph({ Title = "Shield status", Desc = "Off" })
 
 ---------------------------------------------------------------------------
+-- Tab: Auto Tank Help
+---------------------------------------------------------------------------
+
+TANK.tab = Window:Tab({ Title = "Auto Tank Help", Icon = "shield" })
+
+TANK.tab:Section({ Title = "Auto Tank Help" })
+
+TANK.toggle = TANK.tab:Toggle({
+	Title = "Auto Spawn Tanks",
+	Desc = "Go to the Tank Garage and spawn the chosen tank. Spawns it again after respawn or when it is destroyed. With Keep Sitting on, the character sits in it and drives it out of the base shield, then stops there",
+	Value = State.autoTank,
+	Callback = function(v)
+		if not syncing then
+			vui.setAutoTank(v)
+		end
+	end,
+})
+
+TANK.sit = TANK.tab:Toggle({
+	Title = "Keep Sitting in the Tank",
+	Desc = "After Auto Spawn Tanks spawns the tank, sit in the driver seat and drive it forward out of the base shield, then stop (real driving with the gas of the game's tank, no teleporting). Turn it off to get out and stand next to the tank",
+	Value = State.tankSit,
+	Callback = function(v)
+		if not syncing then
+			vui.setTankSit(v)
+		end
+	end,
+})
+
+TANK.shield = TANK.tab:Toggle({
+	Title = "Turn Off Shield with Auto Help",
+	Desc = "While Auto Spawn Tanks is on, turn the base shield off. It does not turn the shield back on",
+	Value = State.shieldOff,
+	Callback = function(v)
+		if not syncing then
+			setShieldOff(v)
+		end
+	end,
+})
+
+TANK.dropdown = TANK.tab:Dropdown({
+	Title = "Tank",
+	Desc = "Tank to spawn at the Tank Garage",
+	Values = TANK.list,
+	Value = TANK.index(State.tank),
+	Callback = function(choice)
+		if not syncing and TANK.set[choice] then
+			vui.setTank(choice)
+		end
+	end,
+})
+
+TANK.status = TANK.tab:Paragraph({ Title = "Tank status", Desc = "Off" })
+
+---------------------------------------------------------------------------
 -- Tab: Auto Plane Help
 ---------------------------------------------------------------------------
 
@@ -2734,6 +2915,10 @@ conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 		PLANE.lastStatus = State.planeStatus
 		PLANE.status:SetDesc(State.planeStatus)
 	end
+	if State.tankStatus ~= TANK.lastStatus then
+		TANK.lastStatus = State.tankStatus
+		TANK.status:SetDesc(State.tankStatus)
+	end
 	-- Keep the Player dropdown in step with the players in the server.
 	local nowNames = kui.names()
 	local nowList = table.concat(nowNames, ",")
@@ -2804,6 +2989,9 @@ getgenv().TycoonAutoUI = {
 	setAutoGarage = vui.setAutoGarage,
 	setVehicle = vui.setVehicle,
 	setVehicleSpeed = vui.setVehicleSpeed,
+	setAutoTank = vui.setAutoTank,
+	setTankSit = vui.setTankSit,
+	setTank = vui.setTank,
 	setAutoPlane = vui.setAutoPlane,
 	setPlane = vui.setPlane,
 	setAutoCollect = setAutoCollect,
@@ -4421,7 +4609,7 @@ function VEH.watch(vehicle)
 		if VEH.watched ~= vehicle then
 			return
 		end
-		if State.autoVehicle then
+		if State[VEH.kinds[VEH.kind].auto] then
 			VEH.need = true
 		end
 	end
@@ -4437,7 +4625,10 @@ function VEH.watch(vehicle)
 	end)
 end
 
--- The garage SpawnPos part of our base (nil when VehicleGarageUpgrade1 is not in the base).
+-- The garage spawner part of our base for the active kind (nil when the garage is not in the
+-- base). Vehicle: PurchasedObjects.VehicleGarageUpgrade1.Spawner.SpawnPos. Tank:
+-- PurchasedObjects.TankGarageUpgrade1.Spawner.CarSpawner (the part with the Spawn Tanks prompt;
+-- live: at 2445.2, 149.3, -2326.8 in base Delta).
 function VEH.spawnerOf(ty)
 	if not ty then
 		return nil
@@ -4446,19 +4637,28 @@ function VEH.spawnerOf(ty)
 	if not po then
 		return nil
 	end
-	local garage = po:FindFirstChild("VehicleGarageUpgrade1")
+	local K = VEH.kinds[VEH.kind]
+	local garage = po:FindFirstChild(K.garagePart)
 	if garage then
 		local holder = garage:FindFirstChild("Spawner", true)
-		local part = holder and holder:FindFirstChild("SpawnPos")
+		local part = holder and holder:FindFirstChild(K.partName)
 		if part and part:IsA("BasePart") then
 			return part
 		end
+		for _, d in ipairs(garage:GetDescendants()) do
+			if d:IsA("BasePart") and d.Name == K.partName then
+				return d
+			end
+		end
 	end
 	for _, d in ipairs(po:GetDescendants()) do
-		if d.Name == "SpawnPos" and d:IsA("BasePart") then
+		if d.Name == K.partName and d:IsA("BasePart") then
 			local owner = d.Parent and d.Parent.Parent
-			if owner and string.find(string.lower(owner.Name), "garage", 1, true) then
-				return d
+			local oname = owner and string.lower(owner.Name) or ""
+			if string.find(oname, "garage", 1, true) then
+				if VEH.kind == "vehicle" or string.find(oname, "tank", 1, true) then
+					return d
+				end
 			end
 		end
 	end
@@ -4582,7 +4782,7 @@ end
 function VEH.spawnNow(ty, name)
 	local part = VEH.spawnerOf(ty)
 	if not part then
-		return false, "no vehicle garage"
+		return false, "no " .. VEH.kinds[VEH.kind].one .. " garage"
 	end
 	local ev = spawnMountEvent()
 	if not ev then
@@ -4617,14 +4817,14 @@ function VEH.spawnNow(ty, name)
 			end
 		end
 	end
-	return false, "vehicle did not appear"
+	return false, VEH.kinds[VEH.kind].one .. " did not appear"
 end
 
 -- The game's mount sub-controller that drives our vehicle: "TankController" for tanks and
 -- "VehicleController" for the other ground vehicles (both live in MountController). nil when
 -- the game's Knit controllers cannot be reached.
 function VEH.driveController()
-	local vehicle = next(VEH.our(State.vehicle))
+	local vehicle = next(VEH.our(State[VEH.kinds[VEH.kind].name]))
 	local subName = "VehicleController"
 	local mt = vehicle and vehicle:GetAttribute("MountType")
 	if mt == "Tank" or mt == "UGV" then
@@ -4664,7 +4864,7 @@ function VEH.drive(on, keepPrinted)
 	end
 	local vc = VEH.driveController()
 	if not vc then
-		return false, "vehicle controller not found"
+		return false, VEH.kinds[VEH.kind].one .. " controller not found"
 	end
 	local ok, err = pcall(function()
 		vc:Throttle(on)
@@ -4816,9 +5016,42 @@ function VEH.releaseHold()
 	VEH.brakePart = nil
 end
 
--- One step of Auto Spawn Vehicles, called from its own loop.
+-- One step of the ground mount helper (Auto Spawn Vehicles or Auto Spawn Tanks), called from
+-- its own loop. The active kind is "vehicle" when Auto Spawn Vehicles is on, else "tank" when
+-- Auto Spawn Tanks is on; K holds the State field names and the words of that kind. Both kinds
+-- use the same code: the vehicle spawns at the Vehicle Garage, the tank at the Tank Garage.
 function VEH.tick()
-	if not State.autoVehicle then
+	local kind = VEH.kind
+	if State.autoVehicle then
+		kind = "vehicle"
+	elseif State.autoTank then
+		kind = "tank"
+	end
+	if kind ~= VEH.kind then
+		-- The help switched between vehicles and tanks: stop the old kind and spawn the new one.
+		local oldK = VEH.kinds[VEH.kind]
+		VEH.drive(false)
+		VEH.releaseHold()
+		VEH.watch(nil)
+		VEH.need = true
+		VEH.retryAt = 0
+		VEH.lastError = nil
+		VEH.refused = nil
+		VEH.refusedWhy = nil
+		VEH.sitPrinted = false
+		VEH.drivePrinted = false
+		VEH.parked = false
+		VEH.parkedPrinted = false
+		VEH.spawnedName = nil
+		VEH.lastChar = lp.Character
+		State[oldK.status] = "Off"
+		if not State.running and string.sub(State.action, 1, #oldK.word + 1) == oldK.word .. ":" then
+			State.action = "Idle"
+		end
+		VEH.kind = kind
+	end
+	local K = VEH.kinds[kind]
+	if not State[K.auto] then
 		VEH.drive(false)
 		VEH.releaseHold()
 		VEH.need = false
@@ -4828,8 +5061,8 @@ function VEH.tick()
 		VEH.parked = false
 		VEH.parkedPrinted = false
 		VEH.spawnedName = nil
-		State.vehicleStatus = "Off"
-		if not State.running and string.sub(State.action, 1, 8) == "Vehicle:" then
+		State[K.status] = "Off"
+		if not State.running and string.sub(State.action, 1, #K.word + 1) == K.word .. ":" then
 			State.action = "Idle"
 		end
 		return
@@ -4846,16 +5079,16 @@ function VEH.tick()
 	end
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local alive = hum ~= nil and hum.Health > 0
-	local name = State.vehicle
+	local name = State[K.name]
 	local vehicle = next(VEH.our(name))
-	-- Let go of the gas when the character is dead, not seated in our vehicle, or Keep Sitting
+	-- Let go of the gas when the character is dead, not seated in our thing, or Keep Sitting
 	-- is off.
-	if VEH.throttle and (not alive or not vehicle or not State.vehicleSit or not (hum.SeatPart and hum.SeatPart:IsDescendantOf(vehicle))) then
+	if VEH.throttle and (not alive or not vehicle or not State[K.sit] or not (hum.SeatPart and hum.SeatPart:IsDescendantOf(vehicle))) then
 		VEH.drive(false)
 	end
 	if not VEH.need then
 		if vehicle then
-			if alive and State.vehicleSit then
+			if alive and State[K.sit] then
 				if hum.SeatPart and hum.SeatPart:IsDescendantOf(vehicle) then
 					-- Out of the base shield dome: let go of the gas, hold the vehicle there.
 					local pos, speed = VEH.motion(vehicle)
@@ -4872,9 +5105,9 @@ function VEH.tick()
 							VEH.drive(false)
 						end
 						VEH.hold(vehicle)
-						State.vehicleStatus = name .. " stopped outside the base shield"
+						State[K.status] = name .. " stopped outside the base shield"
 						if not State.running then
-							State.action = "Vehicle: stopped outside the base shield"
+							State.action = K.word .. ": stopped outside the base shield"
 						end
 						if not VEH.parkedPrinted then
 							VEH.parkedPrinted = true
@@ -4896,12 +5129,12 @@ function VEH.tick()
 						okDrive, whyDrive = VEH.drive(true)
 					end
 					if okDrive then
-						State.vehicleStatus = "Driving " .. name
+						State[K.status] = "Driving " .. name
 					else
-						State.vehicleStatus = "Sitting in " .. name .. " (cannot drive: " .. tostring(whyDrive) .. ")"
+						State[K.status] = "Sitting in " .. name .. " (cannot drive: " .. tostring(whyDrive) .. ")"
 					end
 					if not State.running then
-						State.action = "Vehicle: driving " .. name
+						State.action = K.word .. ": driving " .. name
 					end
 					if not VEH.sitPrinted then
 						VEH.sitPrinted = true
@@ -4915,13 +5148,13 @@ function VEH.tick()
 				end
 				-- Keep Sitting in the Vehicle: go to the driver seat and fire its Drive prompt.
 				VEH.drive(false)
-				State.vehicleStatus = "Sitting in " .. name .. "..."
+				State[K.status] = "Sitting in " .. name .. "..."
 				if not State.running then
-					State.action = "Vehicle: sitting in " .. name
+					State.action = K.word .. ": sitting in " .. name
 				end
 				local ok, why = VEH.seatInVehicle(vehicle)
 				if not ok then
-					State.vehicleStatus = "Could not sit in " .. name .. " (" .. tostring(why) .. "). Retry..."
+					State[K.status] = "Could not sit in " .. name .. " (" .. tostring(why) .. "). Retry..."
 				end
 				return
 			end
@@ -4944,23 +5177,23 @@ function VEH.tick()
 					end
 				end
 			end
-			State.vehicleStatus = name .. " spawned at the Garage"
+			State[K.status] = name .. " spawned at " .. K.at
 			return
 		end
-		-- The vehicle was destroyed or despawned: spawn it again at once, dead or alive.
+		-- The thing was destroyed or despawned: spawn it again at once, dead or alive.
 		VEH.need = true
 		if VEH.spawnedName == name then
-			State.vehicleStatus = name .. " was destroyed. Spawning it again..."
+			State[K.status] = name .. " was destroyed. Spawning it again..."
 		elseif VEH.refused == name then
-			-- The last check refused this vehicle: keep the reason in the status.
-			State.vehicleStatus = name .. ": " .. tostring(VEH.refusedWhy) .. ". Pick a vehicle you own."
+			-- The last check refused this name: keep the reason in the status.
+			State[K.status] = name .. ": " .. tostring(VEH.refusedWhy) .. ". Pick a " .. K.one .. " you own."
 		else
-			-- A new vehicle name was picked: nothing was spawned for it yet.
-			State.vehicleStatus = "Spawning " .. name .. "..."
+			-- A new name was picked: nothing was spawned for it yet.
+			State[K.status] = "Spawning " .. name .. "..."
 		end
 	end
 	if State.rebirthing then
-		State.vehicleStatus = "Waiting for Rebirth..."
+		State[K.status] = "Waiting for Rebirth..."
 		return
 	end
 	if os.clock() < VEH.retryAt then
@@ -4971,16 +5204,16 @@ function VEH.tick()
 		-- The garage is a base building. Without it the server ignores SpawnMount.
 		VEH.need = true
 		VEH.retryAt = os.clock() + 2
-		State.vehicleStatus = "Vehicle Garage is not in your base. Buy Vehicle Garage in the base first."
+		State[K.status] = K.garage .. " is not in your base. Buy " .. K.garage .. " in the base first."
 		if not State.running then
-			State.action = "Vehicle: buy Vehicle Garage first"
+			State.action = K.word .. ": buy " .. K.garage .. " first"
 		end
 		return
 	end
 	-- The ownership check is a remote call and can take some seconds: show it in the status.
-	State.vehicleStatus = "Checking " .. name .. "..."
+	State[K.status] = "Checking " .. name .. "..."
 	if not State.running then
-		State.action = "Checking vehicle: " .. name
+		State.action = "Checking " .. K.one .. ": " .. name
 	end
 	local allowed, why = boatSpawnAllowed(name)
 	if not allowed then
@@ -4988,19 +5221,19 @@ function VEH.tick()
 		VEH.retryAt = os.clock() + VEH.RETRY_SECONDS
 		VEH.refused = name
 		VEH.refusedWhy = why
-		State.vehicleStatus = name .. ": " .. tostring(why) .. ". Pick a vehicle you own."
+		State[K.status] = name .. ": " .. tostring(why) .. ". Pick a " .. K.one .. " you own."
 		if not State.running then
-			State.action = "Vehicle: " .. name .. " (" .. tostring(why) .. ")"
+			State.action = K.word .. ": " .. name .. " (" .. tostring(why) .. ")"
 		end
 		if VEH.lastError ~= name .. "|" .. tostring(why) then
 			VEH.lastError = name .. "|" .. tostring(why)
-			print("[TycoonAuto] vehicle " .. name .. " not spawned: " .. tostring(why))
+			print("[TycoonAuto] " .. K.one .. " " .. name .. " not spawned: " .. tostring(why))
 		end
 		return
 	end
-	State.vehicleStatus = "Spawning " .. name .. "..."
+	State[K.status] = "Spawning " .. name .. "..."
 	if not State.running then
-		State.action = "Spawning vehicle: " .. name
+		State.action = "Spawning " .. K.one .. ": " .. name
 	end
 	local ok, err = VEH.spawnNow(ty, name)
 	if ok then
@@ -5015,22 +5248,22 @@ function VEH.tick()
 		VEH.parked = false
 		VEH.parkedPrinted = false
 		VEH.spawnedName = name
-		State.vehicleStatus = name .. " spawned at the Garage"
+		State[K.status] = name .. " spawned at " .. K.at
 		if not State.running then
-			State.action = "Vehicle: " .. name .. " spawned"
+			State.action = K.word .. ": " .. name .. " spawned"
 		end
-		print("[TycoonAuto] spawned vehicle " .. name)
+		print("[TycoonAuto] spawned " .. K.one .. " " .. name)
 		VEH.watch(next(VEH.our(name)))
 	else
 		VEH.need = true
 		VEH.retryAt = os.clock() + VEH.RETRY_SECONDS
-		State.vehicleStatus = name .. " did not appear (" .. tostring(err) .. "). Retry in " .. VEH.RETRY_SECONDS .. " s."
+		State[K.status] = name .. " did not appear (" .. tostring(err) .. "). Retry in " .. VEH.RETRY_SECONDS .. " s."
 		if not State.running then
-			State.action = "Vehicle: " .. name .. " not spawned (" .. tostring(err) .. ")"
+			State.action = K.word .. ": " .. name .. " not spawned (" .. tostring(err) .. ")"
 		end
 		if VEH.lastError ~= name .. "|" .. tostring(err) then
 			VEH.lastError = name .. "|" .. tostring(err)
-			warn("[TycoonAuto] vehicle " .. name .. " not spawned: " .. tostring(err))
+			warn("[TycoonAuto] " .. K.one .. " " .. name .. " not spawned: " .. tostring(err))
 		end
 	end
 end
@@ -5305,7 +5538,7 @@ local function shieldTick()
 		State.shieldStatus = "Off (the shield is not changed)"
 		return
 	end
-	if not (State.autoBoat or State.autoDock or State.autoVehicle or State.autoGarage) then
+	if not (State.autoBoat or State.autoDock or State.autoVehicle or State.autoGarage or State.autoTank) then
 		State.shieldStatus = (active and "Base shield is on." or "Base shield is off.") .. " Waiting for Auto Help."
 		return
 	end
@@ -5379,11 +5612,11 @@ end
 local function main()
 	State.lastBuyAt = os.clock()
 	while not State.destroyed do
-		-- Auto Spawn Boats, Auto Spawn Vehicles and Auto Spawn Planes hold the character at the
-		-- Dock, the Vehicle Garage or the Plane Hangar, Auto Kill Help (and TP to Player) holds it
-		-- at the far spot, the default place or the chosen player and Auto Collect moves it from
-		-- fragment to fragment, so the Auto Farm cycle waits.
-		if not State.running or State.autoBoat or State.autoVehicle or State.autoPlane or State.autoKillHelp or State.tpPlayer or State.autoCollect then
+		-- Auto Spawn Boats, Auto Spawn Vehicles, Auto Spawn Tanks and Auto Spawn Planes hold the
+		-- character at the Dock, the Vehicle Garage, the Tank Garage or the Plane Hangar, Auto Kill
+		-- Help (and TP to Player) holds it at the far spot, the default place or the chosen player
+		-- and Auto Collect moves it from fragment to fragment, so the Auto Farm cycle waits.
+		if not State.running or State.autoBoat or State.autoVehicle or State.autoTank or State.autoPlane or State.autoKillHelp or State.tpPlayer or State.autoCollect then
 			task.wait(0.15)
 		else
 			local ok, err = pcall(cycle)
