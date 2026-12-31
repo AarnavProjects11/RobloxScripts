@@ -1589,8 +1589,12 @@ local VEH = {
 	throttle = false, -- the script holds the gas of the game's vehicle controller right now
 	parked = false, -- the vehicle left the base shield dome: the gas is released and stays off
 	parkedPrinted = false,
-	SHIELD_MARGIN = 20, -- studs past the dome edge where the vehicle stops
+	SHIELD_MARGIN = 15, -- studs past the dome edge where the vehicle stops
+	CRUISE_SPEED = 20, -- studs/s: above this the gas is released for a moment
 	dome = nil, -- last seen own base shield dome: { ty = tycoon name, pos = centre, radius = studs }
+	brakePart = nil, -- vehicle part that carries the hold (BodyVelocity / BodyAngularVelocity)
+	brakeBV = nil,
+	brakeBA = nil,
 	spawnedName = nil, -- the name of the vehicle this tab spawned last
 	watched = nil,
 	watchConns = {},
@@ -2579,6 +2583,9 @@ local function destroy()
 	State.running = false
 	if PE.stop then
 		pcall(PE.stop)
+	end
+	if VEH.releaseHold then
+		pcall(VEH.releaseHold)
 	end
 	for _, c in ipairs(conns) do
 		pcall(function()
@@ -4314,7 +4321,7 @@ end
 -- Hold the gas of the game's vehicle controller (on = true) or let go (on = false). This is
 -- the same call the game's Gas pedal / W key makes; the game moves the vehicle with its own
 -- wheels and physics. The script never teleports the vehicle.
-function VEH.drive(on)
+function VEH.drive(on, keepPrinted)
 	on = on and true or false
 	if not on and not VEH.throttle then
 		return true
@@ -4330,16 +4337,95 @@ function VEH.drive(on)
 		return false, tostring(err)
 	end
 	VEH.throttle = on
-	if not on then
+	if not on and not keepPrinted then
 		VEH.drivePrinted = false
 	end
 	return true
+end
+
+-- Where the vehicle is and how fast it moves on the ground (studs/s). Uses the vehicle's
+-- PrimaryPart, or the first BasePart when there is no PrimaryPart.
+function VEH.motion(vehicle)
+	local part = vehicle.PrimaryPart
+	if not (part and part:IsA("BasePart")) then
+		part = nil
+		for _, d in ipairs(vehicle:GetDescendants()) do
+			if d:IsA("BasePart") then
+				part = d
+				break
+			end
+		end
+	end
+	if not part then
+		return nil, 0
+	end
+	local v = part.AssemblyLinearVelocity
+	return part.Position, Vector3.new(v.X, 0, v.Z).Magnitude
+end
+
+-- Hold the vehicle at rest at the stop point outside the base shield. The ground there can
+-- slope down (live: a released MRZR Buggy rolled on at 52 studs/s), so a BodyVelocity and a
+-- BodyAngularVelocity keep the vehicle still, and its part velocities are zeroed too.
+-- VEH.releaseHold takes the hold off again.
+function VEH.hold(vehicle)
+	local part = vehicle.PrimaryPart
+	if not (part and part:IsA("BasePart")) then
+		part = nil
+		for _, d in ipairs(vehicle:GetDescendants()) do
+			if d:IsA("BasePart") and not d.Anchored then
+				part = d
+				break
+			end
+		end
+	end
+	if not part then
+		return
+	end
+	if VEH.brakePart ~= part or not (VEH.brakeBV and VEH.brakeBV.Parent) then
+		VEH.releaseHold()
+		local bv = Instance.new("BodyVelocity")
+		bv.Name = "TycoonAutoHold"
+		bv.Velocity = Vector3.zero
+		bv.MaxForce = Vector3.new(1e6, 1e6, 1e6)
+		bv.P = 1e5
+		bv.Parent = part
+		local ba = Instance.new("BodyAngularVelocity")
+		ba.Name = "TycoonAutoHoldAngular"
+		ba.AngularVelocity = Vector3.zero
+		ba.MaxTorque = Vector3.new(1e6, 1e6, 1e6)
+		ba.P = 1e5
+		ba.Parent = part
+		VEH.brakePart = part
+		VEH.brakeBV = bv
+		VEH.brakeBA = ba
+	end
+	for _, d in ipairs(vehicle:GetDescendants()) do
+		if d:IsA("BasePart") and not d.Anchored then
+			d.AssemblyLinearVelocity = Vector3.zero
+			d.AssemblyAngularVelocity = Vector3.zero
+		end
+	end
+end
+
+-- Take the parking hold off the vehicle (Auto Spawn Vehicles off, new vehicle, script off).
+function VEH.releaseHold()
+	for _, k in ipairs({ "brakeBV", "brakeBA" }) do
+		local b = VEH[k]
+		if b then
+			pcall(function()
+				b:Destroy()
+			end)
+		end
+		VEH[k] = nil
+	end
+	VEH.brakePart = nil
 end
 
 -- One step of Auto Spawn Vehicles, called from its own loop.
 function VEH.tick()
 	if not State.autoVehicle then
 		VEH.drive(false)
+		VEH.releaseHold()
 		VEH.need = false
 		VEH.lastChar = lp.Character
 		VEH.sitPrinted = false
@@ -4376,12 +4462,12 @@ function VEH.tick()
 		if vehicle then
 			if alive and State.vehicleSit then
 				if hum.SeatPart and hum.SeatPart:IsDescendantOf(vehicle) then
-					-- Out of the base shield dome: let go of the gas and stay stopped.
+					-- Out of the base shield dome: let go of the gas, hold the vehicle there.
+					local pos, speed = VEH.motion(vehicle)
 					if not VEH.parked then
 						local domeCenter, domeRadius = VEH.shieldDome(getTycoon())
-						if domeCenter then
-							local p = vehicle:GetPivot().Position
-							if Vector3.new(p.X - domeCenter.X, 0, p.Z - domeCenter.Z).Magnitude >= domeRadius + VEH.SHIELD_MARGIN then
+						if domeCenter and pos then
+							if Vector3.new(pos.X - domeCenter.X, 0, pos.Z - domeCenter.Z).Magnitude >= domeRadius + VEH.SHIELD_MARGIN then
 								VEH.parked = true
 							end
 						end
@@ -4390,6 +4476,7 @@ function VEH.tick()
 						if VEH.throttle then
 							VEH.drive(false)
 						end
+						VEH.hold(vehicle)
 						State.vehicleStatus = name .. " stopped outside the base shield"
 						if not State.running then
 							State.action = "Vehicle: stopped outside the base shield"
@@ -4401,8 +4488,18 @@ function VEH.tick()
 						return
 					end
 					-- Seated: drive forward with the game's own vehicle controller (gas pedal). No
-					-- teleporting; the game moves the vehicle with its wheels and physics.
-					local okDrive, whyDrive = VEH.drive(true)
+					-- teleporting; the game moves the vehicle with its wheels and physics. Above
+					-- VEH.CRUISE_SPEED the gas is released for a moment, so it only gains a little
+					-- speed.
+					local okDrive, whyDrive
+					if speed > VEH.CRUISE_SPEED then
+						if VEH.throttle then
+							VEH.drive(false, true)
+						end
+						okDrive = true
+					else
+						okDrive, whyDrive = VEH.drive(true)
+					end
 					if okDrive then
 						State.vehicleStatus = "Driving " .. name
 					else
@@ -4519,6 +4616,7 @@ function VEH.tick()
 		VEH.refusedWhy = nil
 		VEH.sitPrinted = false
 		VEH.drivePrinted = false
+		VEH.releaseHold()
 		VEH.parked = false
 		VEH.parkedPrinted = false
 		VEH.spawnedName = name
