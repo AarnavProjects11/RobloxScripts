@@ -1,11 +1,12 @@
 --[[
 	War Tycoon - base auto-complete script with GUI (placeId 4639625707) - v2
-	v2: panel built with WindUI (https://github.com/Footagesus/WindUI). It has five tabs:
+	v2: panel built with WindUI (https://github.com/Footagesus/WindUI). It has six tabs:
 	"Auto Farm" (all controls and status), "Auto Boat Help" (boat toggles, boat status, shield
 	options), "Auto Vehicle Help" (ground vehicle toggles, vehicle status and the same options
-	for ground vehicles), "Misc" (Auto Collect, ESP for Cosmic Fragments, Player ESP, FPS Boost)
-	and "Auto Kill Help" (teleport after death: far from the base or a default place, or TP to a
-	player).
+	for ground vehicles), "Auto Plane Help" (plane spawn toggle, plane dropdown, plane status;
+	the plane is not driven and there is no shield option), "Misc" (Auto Collect, ESP for Cosmic
+	Fragments, Player ESP, FPS Boost) and "Auto Kill Help" (teleport after death: far from the
+	base or a default place, or TP to a player).
 	The old script (tycoon_autocomplete.lua) stays as it is; this file is the v2 copy.
 	Built from the earlier session's reversed findings:
 
@@ -117,6 +118,9 @@ local State = {
 	vehicleStatus = "Off", -- Auto Vehicle Help tab: what Auto Spawn Vehicles is doing (or why it waits)
 	vehicle = (type(saved.vehicle) == "string" and saved.vehicle ~= "") and saved.vehicle or "MRZR Buggy", -- ground vehicle for Auto Spawn Vehicles
 	vehicleSpeed = math.clamp(tonumber(saved.vehicleSpeed) or 20, 5, 100), -- Auto Vehicle Help tab: speed cap while it drives out (studs/s)
+	autoPlane = saved.autoPlane == true, -- Auto Plane Help tab: spawn the chosen plane at the Plane Hangar
+	plane = (type(saved.plane) == "string" and saved.plane ~= "") and saved.plane or "P-51 Mustang", -- plane for Auto Spawn Planes
+	planeStatus = "Off", -- Auto Plane Help tab: what Auto Spawn Planes is doing (or why it waits)
 	shieldOff = saved.shieldOff ~= false, -- Auto Help tab: turn the base shield off while Auto Spawn Boats or Auto Buy Dock is on
 	shieldStatus = "Off", -- Auto Help tab: what the shield toggle is doing (or why it waits)
 	autoResetDowned = saved.autoResetDowned ~= false, -- Auto Help tab: reset the character at once when downed
@@ -1664,6 +1668,80 @@ function VEH.index(name)
 end
 State.vehicle = VEH.pick()
 
+-- Planes for the Auto Plane Help tab (PLANE): every configuration of MountSpawnerContent.Plane
+-- (the aircraft of the Plane Hangar). PLANE.need: Auto Spawn Planes must spawn the plane now;
+-- PLANE.list: the dropdown names; PLANE.toggle / dropdown / status: the tab widgets.
+local PLANE = {
+	need = saved.autoPlane == true,
+	retryAt = 0,
+	lastChar = nil,
+	lastError = nil,
+	refused = nil,
+	refusedWhy = nil,
+	spawnedName = nil,
+	watched = nil,
+	watchConns = {},
+	lastStatus = "Off",
+	RETRY_SECONDS = 5,
+	RESPAWN_MIN = 1, -- shortest gap between two spawns
+	list = {},
+	set = {},
+}
+
+function PLANE.names()
+	local out = {}
+	local cfg = ReplicatedStorage:FindFirstChild("Configurations")
+	local content = cfg and cfg:FindFirstChild("Content")
+	local msc = content and content:FindFirstChild("MountSpawnerContent")
+	local cat = msc and msc:FindFirstChild("Plane")
+	if cat then
+		local items = {}
+		for _, m in ipairs(cat:GetChildren()) do
+			if m:IsA("Configuration") then
+				items[#items + 1] = { name = m.Name, order = tonumber(m:GetAttribute("LayoutOrder")) or 999 }
+			end
+		end
+		table.sort(items, function(a, b)
+			if a.order ~= b.order then
+				return a.order < b.order
+			end
+			return a.name < b.name
+		end)
+		for _, it in ipairs(items) do
+			out[#out + 1] = it.name
+		end
+	end
+	if #out == 0 then
+		out[1] = "P-51 Mustang"
+	end
+	return out
+end
+
+PLANE.list = PLANE.names()
+for _, n in ipairs(PLANE.list) do
+	PLANE.set[n] = true
+end
+
+function PLANE.pick()
+	if PLANE.set[State.plane] then
+		return State.plane
+	end
+	if PLANE.set["P-51 Mustang"] then
+		return "P-51 Mustang"
+	end
+	return PLANE.list[1] or "P-51 Mustang"
+end
+
+function PLANE.index(name)
+	for i, n in ipairs(PLANE.list) do
+		if n == name then
+			return i
+		end
+	end
+	return 1
+end
+State.plane = PLANE.pick()
+
 local toggleComplete, toggleRebirth, toggleRespawn, toggleRepair
 local buyDropdown, speedSlider
 local cashPara, pendingPara, buttonsPara, doingPara
@@ -2091,6 +2169,38 @@ function vui.setVehicle(name)
 	end
 end
 
+-- Auto Spawn Planes (Auto Plane Help tab): the same for the chosen plane. The plane logic is
+-- below (planeTick); the plane is never driven or sat in.
+function vui.setAutoPlane(on)
+	on = on and true or false
+	State.autoPlane = on
+	saved.autoPlane = on
+	if on then
+		PLANE.need = true
+		PLANE.retryAt = 0
+	end
+	if PLANE.toggle and not syncing then
+		syncing = true
+		pcall(PLANE.toggle.Set, PLANE.toggle, on)
+		syncing = false
+	end
+end
+
+function vui.setPlane(name)
+	if type(name) ~= "string" or not PLANE.set[name] then
+		return
+	end
+	State.plane = name
+	saved.plane = name
+	PLANE.need = true
+	PLANE.retryAt = 0
+	if PLANE.dropdown and not syncing then
+		syncing = true
+		pcall(PLANE.dropdown.Select, PLANE.dropdown, name)
+		syncing = false
+	end
+end
+
 -- Vehicle Speed (Auto Vehicle Help tab): the speed cap while the vehicle drives out of the
 -- base shield. Above it the gas is released for a moment, so lower is slower and gentler.
 function vui.setVehicleSpeed(v)
@@ -2457,6 +2567,39 @@ vui.status = vui.tab:Paragraph({ Title = "Vehicle status", Desc = "Off" })
 vui.shieldStatus = vui.tab:Paragraph({ Title = "Shield status", Desc = "Off" })
 
 ---------------------------------------------------------------------------
+-- Tab: Auto Plane Help
+---------------------------------------------------------------------------
+
+PLANE.tab = Window:Tab({ Title = "Auto Plane Help", Icon = "plane" })
+
+PLANE.tab:Section({ Title = "Auto Plane Help" })
+
+PLANE.toggle = PLANE.tab:Toggle({
+	Title = "Auto Spawn Planes",
+	Desc = "Go to the Plane Hangar and spawn the chosen plane. Spawns it again after respawn or when it is destroyed. The plane is not driven",
+	Value = State.autoPlane,
+	Callback = function(v)
+		if not syncing then
+			vui.setAutoPlane(v)
+		end
+	end,
+})
+
+PLANE.dropdown = PLANE.tab:Dropdown({
+	Title = "Plane",
+	Desc = "Plane to spawn at the Plane Hangar",
+	Values = PLANE.list,
+	Value = PLANE.index(State.plane),
+	Callback = function(choice)
+		if not syncing and PLANE.set[choice] then
+			vui.setPlane(choice)
+		end
+	end,
+})
+
+PLANE.status = PLANE.tab:Paragraph({ Title = "Plane status", Desc = "Off" })
+
+---------------------------------------------------------------------------
 -- Tab: Auto Kill Help
 ---------------------------------------------------------------------------
 
@@ -2587,6 +2730,10 @@ conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 		kui.lastStatus = State.killHelpStatus
 		kui.status:SetDesc(State.killHelpStatus)
 	end
+	if State.planeStatus ~= PLANE.lastStatus then
+		PLANE.lastStatus = State.planeStatus
+		PLANE.status:SetDesc(State.planeStatus)
+	end
 	-- Keep the Player dropdown in step with the players in the server.
 	local nowNames = kui.names()
 	local nowList = table.concat(nowNames, ",")
@@ -2657,6 +2804,8 @@ getgenv().TycoonAutoUI = {
 	setAutoGarage = vui.setAutoGarage,
 	setVehicle = vui.setVehicle,
 	setVehicleSpeed = vui.setVehicleSpeed,
+	setAutoPlane = vui.setAutoPlane,
+	setPlane = vui.setPlane,
 	setAutoCollect = setAutoCollect,
 	setEspFragments = setEspFragments,
 	setPlayerEsp = PE.set,
@@ -4886,6 +5035,253 @@ function VEH.tick()
 	end
 end
 
+-- Auto Spawn Planes (Auto Plane Help tab)
+---------------------------------------------------------------------------
+
+-- Planes spawn from the Plane Hangar: the PlaneSpawner part inside
+-- PurchasedObjects["Plane Hangar Frame"].PlaneSpawner (ProximityPrompt "Spawn", ObjectText
+-- "Planes"; its SpawnPoint is next to it). The Spawn button fires
+-- MountService.RE.SpawnMount(name) (the same remote as for boats and vehicles). The server
+-- spawns a model named after the plane in Workspace["Game Systems"]["Plane Workspace"]
+-- (attribute Owner = player name, MountType = Plane, ConfigName = PlaneConfig, OriginalCFrame =
+-- the spawn CFrame, DespawnTimerDefault = 300 s) and replaces an older plane of the player.
+-- Checked live 2026-12-31 (client 12976, base Delta): SpawnMount("P-51 Mustang") fired from
+-- about 590 studs away spawned the P-51 at the base Plane Hangar SpawnPoint
+-- (2082.1, 153.8, -2566.1) in under 1 s; a second fire replaced it (Mount282 -> Mount284).
+-- MountInfoService.RF.PlayerOwnsMount/HasEnoughParts: P-51 Mustang = "Owned" (starter plane),
+-- every other plane = the unlock it needs (Operation, Gamepass, Trading, ...).
+-- The plane is not driven and the character is not seated in it: the script only spawns it.
+
+-- The PlaneSpawner part of our base (nil until Plane Hangar Frame is bought; after a Rebirth it
+-- is gone until it is bought again).
+local function planeSpawnerOf(ty)
+	if not ty then
+		return nil
+	end
+	local po = ty:FindFirstChild("PurchasedObjects")
+	if not po then
+		return nil
+	end
+	local hangar = po:FindFirstChild("Plane Hangar Frame")
+	if hangar then
+		local holder = hangar:FindFirstChild("PlaneSpawner")
+		local part = holder and holder:FindFirstChild("PlaneSpawner")
+		if part and part:IsA("BasePart") then
+			return part
+		end
+	end
+	for _, d in ipairs(po:GetDescendants()) do
+		if d.Name == "PlaneSpawner" and d:IsA("BasePart") then
+			return d
+		end
+	end
+	return nil
+end
+
+-- Our plane of this name in the shared Plane Workspace (plane models carry Owner = player
+-- name).
+local function findOurPlane(name)
+	local gs = workspace:FindFirstChild("Game Systems")
+	local pw = gs and gs:FindFirstChild("Plane Workspace")
+	if not pw then
+		return nil
+	end
+	for _, m in ipairs(pw:GetChildren()) do
+		if m.Name == name then
+			local owner = m:GetAttribute("Owner")
+			if owner == nil or owner == lp.Name then
+				return m
+			end
+		end
+	end
+	return nil
+end
+
+-- Watches the spawned plane: when the game destroys it (5 minute timer) or takes it out of the
+-- Plane Workspace, PLANE.need is set at once (signal, no wait).
+local function watchPlane(plane)
+	for _, c in ipairs(PLANE.watchConns) do
+		pcall(function()
+			c:Disconnect()
+		end)
+	end
+	table.clear(PLANE.watchConns)
+	PLANE.watched = plane
+	if not plane then
+		return
+	end
+	local function gone()
+		if PLANE.watched ~= plane then
+			return
+		end
+		if State.autoPlane then
+			PLANE.need = true
+		end
+	end
+	pcall(function()
+		PLANE.watchConns[#PLANE.watchConns + 1] = plane.Destroying:Connect(gone)
+	end)
+	pcall(function()
+		PLANE.watchConns[#PLANE.watchConns + 1] = plane.AncestryChanged:Connect(function(_, parent)
+			if parent == nil then
+				gone()
+			end
+		end)
+	end)
+end
+
+-- Teleport next to the Plane Hangar spawner, fire SpawnMount and wait for the new plane model.
+-- True when it appears. Dead or waiting for respawn: fire from here (the server has no
+-- distance check).
+local function spawnPlaneNow(ty, name)
+	local part = planeSpawnerOf(ty)
+	if not part then
+		return false, "no plane spawner"
+	end
+	local ev = spawnMountEvent()
+	if not ev then
+		return false, "no SpawnMount remote"
+	end
+	local char, hrp, hum = getChar()
+	if char and hrp then
+		if hum and hum.SeatPart then
+			pcall(function()
+				hum.Sit = false
+			end)
+			task.wait(0.2)
+		end
+		local spot = part.Position + Vector3.new(0, 4, 0)
+		if (hrp.Position - spot).Magnitude > 6 then
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.CFrame = CFrame.new(spot)
+			task.wait(0.5)
+		end
+	end
+	local old = findOurPlane(name)
+	pcall(function()
+		ev:FireServer(name)
+	end)
+	local t0 = os.clock()
+	while os.clock() - t0 < 2.5 do
+		task.wait(0.1)
+		local cur = findOurPlane(name)
+		if cur and cur ~= old then
+			return true
+		end
+	end
+	return false, "plane did not appear"
+end
+
+-- One step of Auto Spawn Planes, called from its own loop.
+local function planeTick()
+	if not State.autoPlane then
+		PLANE.need = false
+		PLANE.lastChar = lp.Character
+		PLANE.spawnedName = nil
+		State.planeStatus = "Off"
+		if not State.running and string.sub(State.action, 1, 6) == "Plane:" then
+			State.action = "Idle"
+		end
+		return
+	end
+	local char = lp.Character
+	if char ~= PLANE.lastChar then
+		PLANE.lastChar = char
+		local humNew = char and char:FindFirstChildOfClass("Humanoid")
+		if humNew and humNew.Health > 0 then
+			-- A new character after a respawn: spawn the chosen plane again.
+			PLANE.need = true
+			PLANE.retryAt = 0
+		end
+	end
+	local name = State.plane
+	if not PLANE.need then
+		if findOurPlane(name) then
+			State.planeStatus = name .. " spawned at the Plane Hangar"
+			return
+		end
+		-- The plane was destroyed or taken away: spawn it again at once.
+		PLANE.need = true
+		if PLANE.spawnedName == name then
+			State.planeStatus = name .. " was destroyed. Spawning it again..."
+		elseif PLANE.refused == name then
+			-- The last check refused this plane: keep the reason in the status.
+			State.planeStatus = name .. ": " .. tostring(PLANE.refusedWhy) .. ". Pick a plane you own."
+		else
+			-- A new plane name was picked: nothing was spawned for it yet.
+			State.planeStatus = "Spawning " .. name .. "..."
+		end
+	end
+	if State.rebirthing then
+		State.planeStatus = "Waiting for Rebirth..."
+		return
+	end
+	if os.clock() < PLANE.retryAt then
+		return
+	end
+	local ty = getTycoon()
+	if not ty or not planeSpawnerOf(ty) then
+		-- Plane Hangar Frame is a base purchase. Without it the server ignores SpawnMount.
+		PLANE.need = true
+		PLANE.retryAt = os.clock() + 2
+		State.planeStatus = "Plane Hangar is not in your base. Buy Plane Hangar Frame in the base first."
+		if not State.running then
+			State.action = "Plane: buy Plane Hangar first"
+		end
+		return
+	end
+	State.planeStatus = "Checking " .. name .. "..."
+	if not State.running then
+		State.action = "Checking plane: " .. name
+	end
+	local allowed, why = boatSpawnAllowed(name)
+	if not allowed then
+		PLANE.need = false
+		PLANE.retryAt = os.clock() + PLANE.RETRY_SECONDS
+		PLANE.refused = name
+		PLANE.refusedWhy = why
+		State.planeStatus = name .. ": " .. tostring(why) .. ". Pick a plane you own."
+		if not State.running then
+			State.action = "Plane: " .. name .. " (" .. tostring(why) .. ")"
+		end
+		if PLANE.lastError ~= name .. "|" .. tostring(why) then
+			PLANE.lastError = name .. "|" .. tostring(why)
+			print("[TycoonAuto] plane " .. name .. " not spawned: " .. tostring(why))
+		end
+		return
+	end
+	State.planeStatus = "Spawning " .. name .. "..."
+	if not State.running then
+		State.action = "Spawning plane: " .. name
+	end
+	local ok, err = spawnPlaneNow(ty, name)
+	if ok then
+		PLANE.need = false
+		PLANE.retryAt = os.clock() + PLANE.RESPAWN_MIN
+		PLANE.lastError = nil
+		PLANE.refused = nil
+		PLANE.refusedWhy = nil
+		PLANE.spawnedName = name
+		State.planeStatus = name .. " spawned at the Plane Hangar"
+		if not State.running then
+			State.action = "Plane: " .. name .. " spawned"
+		end
+		print("[TycoonAuto] spawned plane " .. name)
+		watchPlane(findOurPlane(name))
+	else
+		PLANE.need = true
+		PLANE.retryAt = os.clock() + PLANE.RETRY_SECONDS
+		State.planeStatus = name .. " did not appear (" .. tostring(err) .. "). Retry in " .. PLANE.RETRY_SECONDS .. " s."
+		if not State.running then
+			State.action = "Plane: " .. name .. " not spawned (" .. tostring(err) .. ")"
+		end
+		if PLANE.lastError ~= name .. "|" .. tostring(err) then
+			PLANE.lastError = name .. "|" .. tostring(err)
+			warn("[TycoonAuto] plane " .. name .. " not spawned: " .. tostring(err))
+		end
+	end
+end
+
 -- The base shield is the purchased "Base Shield" generator. Its one ProximityPrompt shows what
 -- it does now: "Repair $25,000" (broken, shield off), "Enable Shield" (off) or "Disable Shield"
 -- (on). The server checks the distance, so the character must stand at the prompt when it fires.
@@ -4983,11 +5379,11 @@ end
 local function main()
 	State.lastBuyAt = os.clock()
 	while not State.destroyed do
-		-- Auto Spawn Boats and Auto Spawn Vehicles hold the character at the Dock or the Vehicle
-		-- Garage, Auto Kill Help (and TP to Player) holds it at the far spot, the default place
-		-- or the chosen player and Auto Collect moves it from fragment to fragment, so the Auto
-		-- Farm cycle waits.
-		if not State.running or State.autoBoat or State.autoVehicle or State.autoKillHelp or State.tpPlayer or State.autoCollect then
+		-- Auto Spawn Boats, Auto Spawn Vehicles and Auto Spawn Planes hold the character at the
+		-- Dock, the Vehicle Garage or the Plane Hangar, Auto Kill Help (and TP to Player) holds it
+		-- at the far spot, the default place or the chosen player and Auto Collect moves it from
+		-- fragment to fragment, so the Auto Farm cycle waits.
+		if not State.running or State.autoBoat or State.autoVehicle or State.autoPlane or State.autoKillHelp or State.tpPlayer or State.autoCollect then
 			task.wait(0.15)
 		else
 			local ok, err = pcall(cycle)
@@ -5026,6 +5422,14 @@ end)
 task.spawn(function()
 	while not State.destroyed do
 		pcall(VEH.tick)
+		task.wait(0.15)
+	end
+end)
+
+-- Auto Spawn Planes (Auto Plane Help tab) has its own loop too.
+task.spawn(function()
+	while not State.destroyed do
+		pcall(planeTick)
 		task.wait(0.15)
 	end
 end)
