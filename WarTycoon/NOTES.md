@@ -614,3 +614,33 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   -> status "Off", the drawing object is removed (properties nil). Panel texts include
   "Player ESP" and "Player ESP status". Saved state restored: espPlayers off, running off
   (the user's own state). The section was not viewed on screen.
+
+## Auto Vehicle Help: stop the vehicle outside the base shield
+
+- Auto Spawn Vehicles now holds the gas only until the vehicle is outside the own base shield
+  dome. Dome: own tycoon `Essentials.Shield.Dome` (MeshPart); centre = Dome.Position, radius =
+  max(Size.X, Size.Z) / 2 (Alpha live: centre (-2248.4, 216.3, -3167.3), radius 579.5, Size
+  (1159, 186.9, 1157.8)). The dome part stays in the tycoon while the shield is off
+  (Transparency 1, same position/size).
+- `VEH.shieldDome(ty)` -> centre, radius; it keeps the last dome seen in `VEH.dome` (with
+  the tycoon name) so the limit also works while the dome is hidden. No dome -> no limit
+  (the old behaviour: drives while seated).
+- `VEH.tick` (every 0.15 s, only while seated in our vehicle): horizontal distance of
+  `vehicle:GetPivot().Position` from the dome centre >= radius + VEH.SHIELD_MARGIN (20 studs)
+  -> `VEH.parked = true`, the gas is released once (`vc:Throttle(false)` when VEH.throttle is
+  on) and stays off for this vehicle. Status "<name> stopped outside the base shield", action
+  "Vehicle: stopped outside the base shield", print `[TycoonAuto] stopped <name> outside the
+  base shield`. VEH.parked / VEH.parkedPrinted are reset when a vehicle is spawned (toggle
+  on, respawn, old vehicle destroyed) and when Auto Spawn Vehicles is off.
+- `vc:Brake(true)` is the reverse pedal, not a brake: live test, it moved the MRZR Buggy from
+  2 to 35 studs/s in 2 s. Not used. After Throttle(false) the vehicle coasts: live, gas off at
+  dist 628.7 (limit 599.5), then it came to rest at dist 975.6 (speed 0.0, 0.0 studs moved in
+  the next 2 s).
+- Checked live 2026-12-31 (client 19076, base Alpha, Auto Farm off, Turn Off Shield with Auto
+  Help on, so the shield went off while Auto Spawn Vehicles was on): Auto Spawn Vehicles on ->
+  new vehicle at the garage SpawnPos (dist ~286 from the dome centre) -> status "Driving
+  MRZR Buggy" -> gas off at t = 10.2 s, dist 628.7 -> status "MRZR Buggy stopped outside the
+  base shield", action "Vehicle: stopped outside the base shield" -> vehicle at rest (speed
+  0.0, dist 975.6) -> Auto Spawn Vehicles off -> status "Off". After the test the base shield
+  was turned back on (Enable Shield prompt, 0.25 s) and the character put back; saved state
+  restored: autoVehicle off, running off.
