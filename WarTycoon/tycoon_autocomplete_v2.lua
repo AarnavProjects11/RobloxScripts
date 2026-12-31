@@ -3,8 +3,9 @@
 	v2: panel built with WindUI (https://github.com/Footagesus/WindUI). It has five tabs:
 	"Auto Farm" (all controls and status), "Auto Boat Help" (boat toggles, boat status, shield
 	options), "Auto Vehicle Help" (ground vehicle toggles, vehicle status and the same options
-	for ground vehicles), "Misc" (Auto Collect, ESP for Cosmic Fragments, Player ESP) and "Auto
-	Kill Help" (teleport after death: far from the base or a default place, or TP to a player).
+	for ground vehicles), "Misc" (Auto Collect, ESP for Cosmic Fragments, Player ESP, FPS Boost)
+	and "Auto Kill Help" (teleport after death: far from the base or a default place, or TP to a
+	player).
 	The old script (tycoon_autocomplete.lua) stays as it is; this file is the v2 copy.
 	Built from the earlier session's reversed findings:
 
@@ -129,6 +130,14 @@ local State = {
 	espStatus = "Off", -- Misc tab: what the ESP is doing
 	espPlayers = saved.espPlayers == true, -- Misc tab: Player ESP (box, health bar, display name and distance of the other players)
 	playerEspStatus = "Off", -- Misc tab: what Player ESP is showing
+	fpShadows = saved.fpShadows == true, -- Misc tab: FPS Boost - no shadows (parts and lights)
+	fpLights = saved.fpLights == true, -- Misc tab: FPS Boost - no lights (PointLight, SpotLight, SurfaceLight)
+	fpTextures = saved.fpTextures == true, -- Misc tab: FPS Boost - hide decals and textures
+	fpParticles = saved.fpParticles == true, -- Misc tab: FPS Boost - no particles, trails, beams, highlights
+	fpPost = saved.fpPost == true, -- Misc tab: FPS Boost - no post-processing effects
+	fpTerrain = saved.fpTerrain == true, -- Misc tab: FPS Boost - low water (no waves, speed, reflection)
+	fpRender = saved.fpRender == true, -- Misc tab: FPS Boost - stop 3D rendering (freeze the game view)
+	fpStatus = "FPS 0 | All off", -- Misc tab: FPS Boost status (FPS now + active changes)
 	rebirthing = false, -- a RequestRebirth call is in progress
 	action = "Idle",
 	destroyed = false,
@@ -2613,6 +2622,11 @@ getgenv().TycoonAutoUI = {
 	setAutoCollect = setAutoCollect,
 	setEspFragments = setEspFragments,
 	setPlayerEsp = PE.set,
+	setFpBoost = function(key, on)
+		if State.fb then
+			return State.fb.set(key, on)
+		end
+	end,
 	setBoat = setBoat,
 	state = State,
 }
@@ -4695,5 +4709,307 @@ task.spawn(function()
 	end
 	table.clear(espHighlights)
 end)
+
+---------------------------------------------------------------------------
+-- FPS Boost (Misc tab, "FPS Boost" section)
+---------------------------------------------------------------------------
+
+-- Client-side visual reductions for more FPS, made from common Roblox FPS booster scripts:
+--   * scriptblox.com/raw/Universal-Script-FPS-boost-30292: RunService:Set3dRenderingEnabled(false)
+--     stops the 3D drawing (the reference script also hides the GUIs; this one does not, so the
+--     panel stays usable).
+--   * GRIPPERTV / milkteaaa FPS-Booster: GlobalShadows off, terrain water waves to 0.
+--   * notextures-roblox, TheMK01/Roblox-FPS-Optimizer: Decal + Texture transparency 1,
+--     ParticleEmitter / Trail / Beam / Fire / Smoke / Sparkles / Highlight off, post-processing
+--     effects off, lights without shadows.
+-- Every change is local (this client only) and reversible: the old value of each property is
+-- kept per instance in FB.save[key] and written back when its toggle goes off, or when the
+-- script is destroyed. No instance is destroyed. The code sits in a do block so it needs no
+-- new top-level local (the chunk is near the 200 local register limit).
+-- Settings this executor does not expose are skipped: no settings() / RenderSettings /
+-- UserGameSettings here, so there is no graphics quality level switch.
+do
+	local FB = {
+		save = {}, -- key -> { instance -> { property name, old value } }
+		conn = nil, -- workspace.DescendantAdded (new objects get the changes too)
+		lightConn = nil, -- Lighting.DescendantAdded (post-processing effects)
+		terrain = nil, -- old terrain water values
+		render = false, -- 3D rendering is stopped (Freeze Game View)
+		fps = 0, -- frames per second now (Heartbeat count)
+		note = nil, -- last problem (terrain missing, Set3dRenderingEnabled missing ...)
+		toggle = {}, -- the WindUI toggles
+		status = nil, -- the status row
+	}
+
+	-- For each toggle: which class gets which property value. obj:IsA(class) is used, so "Light"
+	-- covers PointLight, SpotLight and SurfaceLight and "BasePart" covers Part, MeshPart ...
+	FB.RULES = {
+		fpShadows = { { "BasePart", "CastShadow", false }, { "Light", "Shadows", false } },
+		fpLights = { { "Light", "Enabled", false } },
+		fpTextures = { { "Decal", "Transparency", 1 }, { "Texture", "Transparency", 1 } },
+		fpParticles = { { "ParticleEmitter", "Enabled", false }, { "Trail", "Enabled", false }, { "Beam", "Enabled", false }, { "Fire", "Enabled", false }, { "Smoke", "Enabled", false }, { "Sparkles", "Enabled", false }, { "Highlight", "Enabled", false } },
+		fpPost = { { "BloomEffect", "Enabled", false }, { "BlurEffect", "Enabled", false }, { "DepthOfFieldEffect", "Enabled", false }, { "SunRaysEffect", "Enabled", false }, { "ColorCorrectionEffect", "Enabled", false }, { "Atmosphere", "Density", 0 } },
+	}
+
+	-- key, toggle title, toggle description (also the status list order).
+	FB.NAMES = {
+		{ "fpShadows", "No Shadows", "Turn off CastShadow on every part and Shadows on every light. Less shadow work for the GPU in bases with many parts and lights" },
+		{ "fpLights", "No Lights", "Turn off every PointLight, SpotLight and SurfaceLight in the map. The place looks darker, but lights cost a lot to draw" },
+		{ "fpTextures", "No Textures and Decals", "Hide every Decal and Texture (transparency 1). Less image drawing on walls, floors, props and vehicles" },
+		{ "fpParticles", "No Particles and Effects", "Turn off ParticleEmitter, Trail, Beam, Fire, Smoke, Sparkles and Highlight. Removes explosions, smoke, fire and the game's highlights" },
+		{ "fpPost", "No Post-Processing", "Turn off Bloom, Blur, Depth of Field, Sun Rays and Color Correction, and set the Atmosphere density to 0" },
+		{ "fpTerrain", "Low Water", "Stop the terrain water waves, speed and reflection (WaterWaveSize, WaterWaveSpeed, WaterReflectance = 0)" },
+		{ "fpRender", "Freeze Game View (no 3D rendering)", "Stop the 3D drawing of the game, like the reference FPS boost script: the screen keeps the last frame and the game keeps running. The panel and the 2D UI still draw. Big FPS gain. Turn it off to see the game again" },
+	}
+
+	-- Change one object for the toggle key. The old value is saved once per object.
+	function FB.applyRule(key, obj)
+		local save = FB.save[key]
+		if not save then
+			return
+		end
+		for _, r in ipairs(FB.RULES[key]) do
+			if obj:IsA(r[1]) then
+				if save[obj] == nil then
+					local ok, old = pcall(function()
+						return obj[r[2]]
+					end)
+					if ok and old ~= nil and old ~= r[3] then
+						save[obj] = { r[2], old }
+						pcall(function()
+							obj[r[2]] = r[3]
+						end)
+					end
+				end
+				return
+			end
+		end
+	end
+
+	-- Put the old values back (toggle off) and forget the save table.
+	function FB.restore(key)
+		local save = FB.save[key]
+		FB.save[key] = nil
+		if not save then
+			return
+		end
+		for obj, rec in pairs(save) do
+			pcall(function()
+				if obj.Parent ~= nil then
+					obj[rec[1]] = rec[2]
+				end
+			end)
+		end
+	end
+
+	-- Apply one rule to every object in the map (post-processing effects live in Lighting).
+	function FB.scan(key)
+		for _, obj in ipairs(workspace:GetDescendants()) do
+			FB.applyRule(key, obj)
+		end
+		if key == "fpPost" then
+			for _, obj in ipairs(game:GetService("Lighting"):GetDescendants()) do
+				FB.applyRule(key, obj)
+			end
+		end
+	end
+
+	-- Keep one DescendantAdded connection open while any object rule is on, so objects that
+	-- the game adds later (explosions, new parts, other bases) get the same change.
+	function FB.ensureConns()
+		local any = false
+		for key in pairs(FB.RULES) do
+			if FB.save[key] then
+				any = true
+			end
+		end
+		if any and not FB.conn then
+			FB.conn = workspace.DescendantAdded:Connect(function(obj)
+				for key in pairs(FB.RULES) do
+					if FB.save[key] then
+						FB.applyRule(key, obj)
+					end
+				end
+			end)
+		elseif not any and FB.conn then
+			FB.conn:Disconnect()
+			FB.conn = nil
+		end
+		if FB.save.fpPost and not FB.lightConn then
+			FB.lightConn = game:GetService("Lighting").DescendantAdded:Connect(function(obj)
+				FB.applyRule("fpPost", obj)
+			end)
+		elseif not FB.save.fpPost and FB.lightConn then
+			FB.lightConn:Disconnect()
+			FB.lightConn = nil
+		end
+	end
+
+	-- Low Water: terrain water waves, speed and reflection to 0 (saved and put back on off).
+	function FB.setTerrain(on)
+		local terr = workspace:FindFirstChildOfClass("Terrain")
+		if not terr then
+			return false, "no Terrain in the game"
+		end
+		if on then
+			if not FB.terrain then
+				FB.terrain = { obj = terr, wave = terr.WaterWaveSize, speed = terr.WaterWaveSpeed, refl = terr.WaterReflectance }
+			end
+			terr.WaterWaveSize = 0
+			terr.WaterWaveSpeed = 0
+			terr.WaterReflectance = 0
+		else
+			local t = FB.terrain
+			FB.terrain = nil
+			if t then
+				pcall(function()
+					t.obj.WaterWaveSize = t.wave
+					t.obj.WaterWaveSpeed = t.speed
+					t.obj.WaterReflectance = t.refl
+				end)
+			end
+		end
+		return true
+	end
+
+	-- Freeze Game View: stop or start the 3D rendering (RunService:Set3dRenderingEnabled).
+	function FB.setRender(on)
+		if type(RunService.Set3dRenderingEnabled) ~= "function" then
+			return false, "Set3dRenderingEnabled is not in this executor"
+		end
+		local ok, err = pcall(function()
+			RunService:Set3dRenderingEnabled(not on)
+		end)
+		if not ok then
+			return false, tostring(err)
+		end
+		FB.render = on
+		return true
+	end
+
+	function FB.statusText()
+		local names = {}
+		for _, r in ipairs(FB.NAMES) do
+			if State[r[1]] then
+				names[#names + 1] = r[2]
+			end
+		end
+		local head = string.format("FPS %d | ", FB.fps)
+		if #names == 0 then
+			head = head .. "All off"
+		else
+			head = head .. "On: " .. table.concat(names, ", ")
+		end
+		if FB.note then
+			head = head .. " (" .. FB.note .. ")"
+		end
+		return head
+	end
+
+	function FB.refresh()
+		State.fpStatus = FB.statusText()
+		if FB.status then
+			pcall(FB.status.SetDesc, FB.status, State.fpStatus)
+		end
+	end
+
+	-- Turn one FPS Boost on or off: save + apply, or restore. saved[key] keeps it for the next
+	-- reload (the saved toggles are applied again after the GUI loads).
+	function FB.set(key, on)
+		on = on and true or false
+		State[key] = on
+		saved[key] = on
+		local t = FB.toggle[key]
+		if t and not syncing then
+			syncing = true
+			pcall(t.Set, t, on)
+			syncing = false
+		end
+		FB.note = nil
+		if key == "fpTerrain" then
+			local ok, why = FB.setTerrain(on)
+			if not ok then
+				FB.note = tostring(why)
+			end
+		elseif key == "fpRender" then
+			local ok, why = FB.setRender(on)
+			if not ok then
+				FB.note = tostring(why)
+			end
+		elseif on then
+			FB.save[key] = FB.save[key] or {}
+			FB.ensureConns()
+			FB.scan(key)
+		else
+			FB.restore(key)
+			FB.ensureConns()
+		end
+		FB.refresh()
+	end
+
+	-- Undo every change (script destroyed).
+	function FB.stopAll()
+		for key in pairs(FB.RULES) do
+			FB.restore(key)
+		end
+		if FB.terrain then
+			FB.setTerrain(false)
+		end
+		if FB.render then
+			FB.setRender(false)
+		end
+		FB.ensureConns()
+	end
+
+	State.fb = FB
+
+	misc:Section({ Title = "FPS Boost" })
+
+	function FB.makeToggle(key, title, desc)
+		return misc:Toggle({
+			Title = title,
+			Desc = desc,
+			Value = State[key] == true,
+			Callback = function(v)
+				if not syncing then
+					FB.set(key, v)
+				end
+			end,
+		})
+	end
+
+	for _, r in ipairs(FB.NAMES) do
+		FB.toggle[r[1]] = FB.makeToggle(r[1], r[2], r[3])
+	end
+
+	FB.status = misc:Paragraph({ Title = "FPS Boost status", Desc = State.fpStatus })
+
+	-- FPS counter (Heartbeat frames per second) + apply the saved toggles again after a
+	-- reload. When the script is destroyed, undo every change.
+	task.spawn(function()
+		local frames = 0
+		local hb = RunService.Heartbeat:Connect(function()
+			frames = frames + 1
+		end)
+		for _, r in ipairs(FB.NAMES) do
+			if State[r[1]] then
+				FB.set(r[1], true)
+			end
+		end
+		FB.refresh()
+		while not State.destroyed do
+			local t0 = os.clock()
+			task.wait(1)
+			local dt = os.clock() - t0
+			if dt > 0.2 then
+				FB.fps = math.floor(frames / dt + 0.5)
+			end
+			frames = 0
+			FB.refresh()
+		end
+		hb:Disconnect()
+		FB.stopAll()
+	end)
+end
 
 print("[TycoonAuto] GUI loaded")
