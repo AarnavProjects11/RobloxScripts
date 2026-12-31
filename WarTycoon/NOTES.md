@@ -682,6 +682,61 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   new vehicle hit the old parked vehicle of the test setup (two MRZR Buggies at the stop
   spot) - not a slider fault; after that only one vehicle existed.
 
+## Spawn protection and the base shield (user finding, 2026-12-31)
+
+- User finding: when the own base shield is on (tycoon attribute ShieldActive = true) and the
+  character goes outside the shield dome, the game removes the spawn protection there - no
+  shield/protection outside. So a short teleport just outside the shield is enough when the
+  shield stays on.
+- Auto Kill Help (`killHelpTick`), TP to Player off and Default Place empty:
+  - Turn Off Shield with Auto Help OFF (State.shieldOff false) and ShieldActive == true:
+    `kui.edgeSpot(ty)` -> ground spot at dome radius + kui.EDGE_MARGIN (15) studs from the
+    dome centre, on the side of the character (start angle = character, 15 deg steps, 24
+    tries), raycast from dome centre Y - 20 down; skips water, ice, ForceField and other
+    base domes (radius + 10). Cached in kui.edgeCache / kui.edgeKey.
+  - Otherwise (shieldOff on or the shield is not active): the old far spot `killHelpSpot`
+    (about 1000 studs from the dome centre).
+  - Texts: status "Outside the shield at (x, y, z)", first teleport "Teleported outside the
+    shield at (x, y, z)", print `[TycoonAuto] kill help: teleported outside the shield
+    (x, y, z)`, action "Auto Kill Help: outside the shield". Toggle and Default Place texts
+    now say so.
+  - Checked live 2026-12-31 (client 12976 TigerBlaze1285, base Delta, ShieldActive=true,
+    R 579.5, Teleport toggle on, Turn Off Shield off, Default Place empty): character from
+    dist 173.5 teleported in under 0.5 s to (2975.7, 198.4, -2183.3), dist 594.5 = R + 15.0,
+    status "Outside the shield at (2975, 198, -2184)", stayed there 3 s. Toggles restored
+    (autoKillHelp off, shieldOff true = its default) and the character put back at
+    (2670.6, 146.0, -2517.7). The spawn protection removal itself was not seen in the test
+    (the test character had no ForceField at that moment). The far path was not re-tested
+    (one eval timed out before it ran).
+
+## Auto Spawn Boats: drive the boat out of the base shield
+
+- Keep Sitting in the Boat on and the character seated in the spawned boat: the script
+  drives the boat with the game's own boat controller (no teleporting):
+  `MountController:GetSubController("BoatController"):SetTouchDrive(gas, steer)` - gas 0 to 1
+  forward, steer -1 left to 1 right. The controller reads these values every PreSimulation
+  step (Throttle = max(u81, 0) - max(-u81, 0), Steer = u82; from the decompiled
+  BoatController). Helpers: `VEH.boatController()`, `VEH.boatDrive(gas, steer)`,
+  `VEH.angleTo(model, dx, dz)` (signed angle from the model's horizontal LookVector to
+  (dx, dz), positive = target to the left; boat steer left = -1). The boat PrimaryPart
+  LookVector is the bow (USS Independence: DriversSeat at -Z, lookRel (0, 0, -1)).
+- Drive: gas 1, or 0 while the horizontal speed is above State.vehicleSpeed (the Vehicle
+  Speed slider) - pulsing like the vehicles. Steering keeps the bow on the radial from the
+  dome centre through the boat: steer = clamp(-angle * 1.5, -1, 1), gas 0.4 while the angle
+  is over 0.6 rad. Live water map (Charlie, Echo docks): the outward radial from the dock is
+  water from the dock to the dome edge and beyond.
+- Stop: horizontal distance from the dome centre >= dome radius + VEH.SHIELD_MARGIN (15) ->
+  VEH.boatParked = true, SetTouchDrive(0, 0) every tick; status "<name> stopped outside
+  the base shield", action "Boat: stopped outside the base shield", print `[TycoonAuto]
+  stopped <name> outside the base shield`. Flags VEH.boatParked / boatParkedPrinted /
+  boatDrivePrinted reset when Auto Spawn Boats is off and on every spawn; Auto Spawn Boats
+  off also calls SetTouchDrive(0, 0) when the script was driving. While seated: status
+  "Driving <name>", action "Boat: driving <name>", prints "sitting in <name>" and "driving
+  <name>" (once).
+- NOT tested live 2026-12-31: the only connected client (12976) has no Dock Path, so no boat
+  could be spawned. Checked only: the script loads without errors, the BoatController of
+  this server has SetTouchDrive, the water map above.
+
 ## FPS Boost (Misc tab, "FPS Boost" section)
 
 - New section "FPS Boost" at the end of the Misc tab: 7 saved toggles + row "FPS Boost
