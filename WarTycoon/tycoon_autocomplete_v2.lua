@@ -1,13 +1,14 @@
 --[[
 	War Tycoon - base auto-complete script with GUI (placeId 4639625707) - v2
-	v2: panel built with WindUI (https://github.com/Footagesus/WindUI). It has seven tabs:
+	v2: panel built with WindUI (https://github.com/Footagesus/WindUI). It has eight tabs:
 	"Auto Farm" (all controls and status), "Auto Boat Help" (boat toggles, boat status, shield
 	options), "Auto Vehicle Help" (ground vehicle toggles, vehicle status and the same options
 	for ground vehicles), "Auto Tank Help" (tank spawn toggle, tank dropdown, tank status and
 	the same options for tanks at the Tank Garage), "Auto Plane Help" (plane spawn toggle, plane
-	dropdown, plane status and the shield toggle; the plane is not driven), "Misc" (Auto
-	Collect, ESP for Cosmic Fragments, Player ESP, FPS Boost) and "Auto Kill Help" (teleport
-	after death: far from the base or a default place, or TP to a player).
+	dropdown, plane status and the shield toggle; the plane is not driven), "Auto Steal Part
+	Crates" (steal the Part Crates of other bases and collect them at your Depot Station),
+	"Misc" (Auto Collect, ESP for Cosmic Fragments, Player ESP, FPS Boost) and "Auto Kill Help"
+	(teleport after death: far from the base or a default place, or TP to a player).
 	The old script (tycoon_autocomplete.lua) stays as it is; this file is the v2 copy.
 	Built from the earlier session's reversed findings:
 
@@ -136,6 +137,8 @@ local State = {
 	killHelpStatus = "Off", -- Auto Kill Help tab: what Auto Kill Help is doing
 	autoCollect = saved.autoCollect == true, -- Misc tab: teleport to every Cosmic Fragment and pick it up
 	collectStatus = "Off", -- Misc tab: what Auto Collect is doing
+	autoStealCrates = saved.autoStealCrates == true, -- Auto Steal Part Crates tab: steal foreign Part Crates and collect them at the depot
+	stealStatus = "Off", -- Auto Steal Part Crates tab: what it is doing (or why it waits)
 	espFragments = saved.espFragments == true, -- Misc tab: highlight the Cosmic Fragments
 	espStatus = "Off", -- Misc tab: what the ESP is doing
 	espPlayers = saved.espPlayers == true, -- Misc tab: Player ESP (box, health bar, display name and distance of the other players)
@@ -1823,6 +1826,21 @@ function PLANE.index(name)
 end
 State.plane = PLANE.pick()
 
+-- Part Crates for the Auto Steal Part Crates tab (PC): the crate models of the bases in
+-- Workspace["Game Systems"]["Collectibles Workspace"].PartCrate (names Land_<userId>,
+-- Naval_<userId>, Air_<userId>; attribute Owner = player name or roblox_user_<id>).
+-- PC.toggle / status: the tab widgets. PC.carried: the crate in the character's hands;
+-- PC.retryAt: crate -> time of the next try after a failed pickup; PC.done: crates collected
+-- since the toggle went on. The logic is below (PC.tick).
+local PC = {
+	toggle = nil,
+	status = nil,
+	lastStatus = "Off",
+	carried = nil,
+	retryAt = {},
+	done = 0,
+}
+
 local toggleComplete, toggleRebirth, toggleRespawn, toggleRepair
 local buyDropdown, speedSlider
 local cashPara, pendingPara, buttonsPara, doingPara
@@ -2210,6 +2228,28 @@ local function setAutoCollect(on)
 	if toggleCollect and not syncing then
 		syncing = true
 		pcall(toggleCollect.Set, toggleCollect, on)
+		syncing = false
+	end
+end
+
+-- Auto Steal Part Crates (Auto Steal Part Crates tab): teleport to Part Crates of other
+-- bases, pick them up and collect them at the Depot Station. The logic is below (PC.tick).
+PC.set = function(on)
+	on = on and true or false
+	State.autoStealCrates = on
+	saved.autoStealCrates = on
+	if on then
+		PC.done = 0
+	else
+		PC.carried = nil
+		State.stealStatus = "Off"
+		if State.running and string.sub(State.action, 1, 6) == "Steal:" then
+			State.action = "Starting..."
+		end
+	end
+	if PC.toggle and not syncing then
+		syncing = true
+		pcall(PC.toggle.Set, PC.toggle, on)
 		syncing = false
 	end
 end
@@ -2792,6 +2832,27 @@ PLANE.dropdown = PLANE.tab:Dropdown({
 PLANE.status = PLANE.tab:Paragraph({ Title = "Plane status", Desc = "Off" })
 
 ---------------------------------------------------------------------------
+-- Tab: Auto Steal Part Crates
+---------------------------------------------------------------------------
+
+PC.tab = Window:Tab({ Title = "Auto Steal Part Crates", Icon = "package" })
+
+PC.tab:Section({ Title = "Auto Steal Part Crates" })
+
+PC.toggle = PC.tab:Toggle({
+	Title = "Auto Steal Part Crates",
+	Desc = "Teleport to the Part Crates of other bases, pick them up and collect them at your Depot Station. One crate at a time. Auto Farm pauses while it is on",
+	Value = State.autoStealCrates,
+	Callback = function(v)
+		if not syncing then
+			PC.set(v)
+		end
+	end,
+})
+
+PC.status = PC.tab:Paragraph({ Title = "Steal status", Desc = "Off" })
+
+---------------------------------------------------------------------------
 -- Tab: Auto Kill Help
 ---------------------------------------------------------------------------
 
@@ -2930,6 +2991,10 @@ conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 		TANK.lastStatus = State.tankStatus
 		TANK.status:SetDesc(State.tankStatus)
 	end
+	if State.stealStatus ~= PC.lastStatus then
+		PC.lastStatus = State.stealStatus
+		PC.status:SetDesc(State.stealStatus)
+	end
 	-- Keep the Player dropdown in step with the players in the server.
 	local nowNames = kui.names()
 	local nowList = table.concat(nowNames, ",")
@@ -3005,6 +3070,7 @@ getgenv().TycoonAutoUI = {
 	setTank = vui.setTank,
 	setAutoPlane = vui.setAutoPlane,
 	setPlane = vui.setPlane,
+	setAutoStealCrates = PC.set,
 	setAutoCollect = setAutoCollect,
 	setEspFragments = setEspFragments,
 	setPlayerEsp = PE.set,
@@ -5526,6 +5592,226 @@ local function planeTick()
 	end
 end
 
+-- Auto Steal Part Crates (PC.tick). The game gives the prompt to hold a key: the hold is
+-- started with ProximityPrompt:InputHoldBegin() and finished with InputHoldEnd() after the
+-- prompt's HoldDuration (1 s for Part Crates and for the depot prompt). Checked live: a hold
+-- of 1.15 s did not pick up the crate, 1.7 s did.
+function PC.hold(prompt)
+	local dur = math.max(tonumber(prompt.HoldDuration) or 1, 0.2)
+	local ok = pcall(function()
+		if prompt.InputHoldBegin and prompt.InputHoldEnd then
+			prompt.InputHoldBegin()
+			task.wait(dur + 0.6)
+			prompt.InputHoldEnd()
+		elseif type(fireproximityprompt) == "function" then
+			fireproximityprompt(prompt)
+		end
+	end)
+	return ok
+end
+
+function PC.folder()
+	local gs = workspace:FindFirstChild("Game Systems")
+	local cw = gs and gs:FindFirstChild("Collectibles Workspace")
+	return cw and cw:FindFirstChild("PartCrate")
+end
+
+-- The crate in the character's hands: the game joins it to the Torso with the joint named
+-- "CrateWeld" (Config Pickup.Weld.Name).
+function PC.handCrate()
+	local ch = lp.Character
+	local folder = PC.folder()
+	if not ch or not folder then
+		return nil
+	end
+	for _, m in ipairs(folder:GetChildren()) do
+		local main = m:FindFirstChild("MainPart")
+		if main and main:IsA("BasePart") then
+			for _, j in ipairs(main:GetJoints()) do
+				if j.Name == "CrateWeld" then
+					for _, part in ipairs({ j.Part0, j.Part1 }) do
+						if part and part:IsDescendantOf(ch) then
+							return m
+						end
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
+-- Part Crates of other bases that can be picked up now (not carried, dropped or disabled),
+-- nearest to the character first.
+function PC.targets(origin)
+	local folder = PC.folder()
+	local list = {}
+	if not folder then
+		return list
+	end
+	for _, m in ipairs(folder:GetChildren()) do
+		local owner = m:GetAttribute("Owner")
+		local main = m:FindFirstChild("MainPart")
+		local mark = m:GetAttribute("Disabled") == true or m:GetAttribute("WasStolen") == true or m:GetAttribute("Claimed") == true
+		if owner and owner ~= lp.Name and not mark and main and main:IsA("BasePart") and main.Anchored then
+			local promptPart = m:FindFirstChild("PromptPart")
+			local prompt = promptPart and promptPart:FindFirstChildOfClass("ProximityPrompt")
+			if promptPart and prompt then
+				local pos = promptPart.Position
+				list[#list + 1] = { model = m, part = promptPart, prompt = prompt, pos = pos, dist = origin and (pos - origin).Magnitude or 0 }
+			end
+		end
+	end
+	if origin then
+		table.sort(list, function(a, b)
+			return a.dist < b.dist
+		end)
+	end
+	return list
+end
+
+-- The collection spot of the Depot Station: Persistent.CratePromptPart holds the prompt
+-- "Exchange Item For Cash" that collects a carried Part Crate (checked live).
+function PC.depot()
+	local ty = getTycoon()
+	if not ty then
+		return nil, "Waiting for your base..."
+	end
+	local objs = ty:FindFirstChild("PurchasedObjects")
+	local station = objs and objs:FindFirstChild("DepotStation1")
+	local depot = station and station:FindFirstChild("CashCollectibleDepot")
+	local pers = depot and depot:FindFirstChild("Persistent")
+	local part = (pers and pers:FindFirstChild("CratePromptPart")) or (depot and depot:FindFirstChild("CratePromptPart"))
+	local prompt = part and part:FindFirstChildOfClass("ProximityPrompt")
+	if not part or not prompt then
+		return nil, "Depot Station is not in your base. Buy Depot Station in the base first."
+	end
+	return part, prompt
+end
+
+-- One step of Auto Steal Part Crates, called from its own loop.
+function PC.tick()
+	if not State.autoStealCrates then
+		PC.carried = nil
+		State.stealStatus = "Off"
+		if not State.running and string.sub(State.action, 1, 6) == "Steal:" then
+			State.action = "Idle"
+		end
+		return
+	end
+	local char, hrp, hum = getChar()
+	if not char or not hrp then
+		State.stealStatus = "Waiting for respawn..."
+		return
+	end
+	if State.rebirthing then
+		State.stealStatus = "Waiting for Rebirth..."
+		return
+	end
+	if hum and hum.SeatPart then
+		pcall(function()
+			hum.Sit = false
+		end)
+		task.wait(0.3)
+	end
+	local carried = PC.handCrate()
+	if carried then
+		PC.carried = carried
+		-- Take the crate to the Depot Station and hold its Exchange prompt.
+		local part, prompt = PC.depot()
+		if not part then
+			State.stealStatus = tostring(prompt)
+			return
+		end
+		local _, hrp2, hum2 = getChar()
+		if not hrp2 then
+			State.stealStatus = "Waiting for respawn..."
+			return
+		end
+		State.stealStatus = "Collecting " .. carried.Name .. " at the depot..."
+		if not State.running then
+			State.action = "Steal: collecting at the depot"
+		end
+		if hum2 and hum2.SeatPart then
+			pcall(function()
+				hum2.Sit = false
+			end)
+			task.wait(0.2)
+		end
+		hrp2.AssemblyLinearVelocity = Vector3.zero
+		hrp2.CFrame = CFrame.new(part.Position + Vector3.new(0, 3, 0))
+		task.wait(0.6)
+		local _, hrp3 = getChar()
+		if hrp3 then
+			hrp3.AssemblyLinearVelocity = Vector3.zero
+		end
+		PC.hold(prompt)
+		task.wait(0.5)
+		if PC.handCrate() == nil or carried.Parent == nil then
+			PC.done = PC.done + 1
+			PC.carried = nil
+			State.stealStatus = "Stole and collected " .. carried.Name .. " (" .. PC.done .. " total)."
+			if not State.running then
+				State.action = "Steal: collected " .. carried.Name
+			end
+			print("[TycoonAuto] collected stolen crate " .. carried.Name)
+		else
+			State.stealStatus = carried.Name .. ": the depot did not collect it. Retrying..."
+		end
+		return
+	end
+	PC.carried = nil
+	-- Nothing in hand: go to the nearest Part Crate of another base and hold its Pick Up prompt.
+	local list = PC.targets(hrp.Position)
+	if #list == 0 then
+		State.stealStatus = "No Part Crates to steal. Waiting for new ones..."
+		if not State.running then
+			State.action = "Steal: waiting for crates"
+		end
+		return
+	end
+	local now = os.clock()
+	local target = nil
+	for _, c in ipairs(list) do
+		if (PC.retryAt[c.model] or 0) <= now then
+			target = c
+			break
+		end
+	end
+	if not target then
+		State.stealStatus = string.format("%d Part Crates left. Retrying...", #list)
+		return
+	end
+	State.stealStatus = "Stealing " .. target.model.Name .. "..."
+	if not State.running then
+		State.action = "Steal: " .. target.model.Name
+	end
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.CFrame = CFrame.new(target.pos + Vector3.new(0, 3, 0))
+	task.wait(0.6)
+	local _, hrp2 = getChar()
+	if hrp2 then
+		hrp2.AssemblyLinearVelocity = Vector3.zero
+	end
+	if target.model.Parent and target.prompt.Parent then
+		PC.hold(target.prompt)
+	end
+	task.wait(0.4)
+	local main = target.model.Parent and target.model:FindFirstChild("MainPart")
+	if PC.handCrate() == target.model or (main and main.Anchored == false) then
+		PC.carried = target.model
+		PC.retryAt[target.model] = nil
+		State.stealStatus = "Stole " .. target.model.Name .. ". Going to the depot..."
+		if not State.running then
+			State.action = "Steal: going to the depot"
+		end
+		print("[TycoonAuto] stole part crate " .. target.model.Name)
+	else
+		PC.retryAt[target.model] = os.clock() + 6
+		State.stealStatus = target.model.Name .. ": pickup failed. Retry in 6 s."
+	end
+end
+
 -- The base shield is the purchased "Base Shield" generator. Its one ProximityPrompt shows what
 -- it does now: "Repair $25,000" (broken, shield off), "Enable Shield" (off) or "Disable Shield"
 -- (on). The server checks the distance, so the character must stand at the prompt when it fires.
@@ -5627,7 +5913,7 @@ local function main()
 		-- character at the Dock, the Vehicle Garage, the Tank Garage or the Plane Hangar, Auto Kill
 		-- Help (and TP to Player) holds it at the far spot, the default place or the chosen player
 		-- and Auto Collect moves it from fragment to fragment, so the Auto Farm cycle waits.
-		if not State.running or State.autoBoat or State.autoVehicle or State.autoTank or State.autoPlane or State.autoKillHelp or State.tpPlayer or State.autoCollect then
+		if not State.running or State.autoBoat or State.autoVehicle or State.autoTank or State.autoPlane or State.autoKillHelp or State.tpPlayer or State.autoCollect or State.autoStealCrates then
 			task.wait(0.15)
 		else
 			local ok, err = pcall(cycle)
@@ -5683,6 +5969,14 @@ task.spawn(function()
 	while not State.destroyed do
 		pcall(shieldTick)
 		task.wait(0.3)
+	end
+end)
+
+-- Auto Steal Part Crates (Auto Steal Part Crates tab) has its own loop too.
+task.spawn(function()
+	while not State.destroyed do
+		pcall(PC.tick)
+		task.wait(0.2)
 	end
 end)
 
