@@ -124,6 +124,7 @@ local State = {
 	tankSit = saved.tankSit ~= false, -- Auto Tank Help tab: sit in the tank's driver seat and stay there
 	tank = (type(saved.tank) == "string" and saved.tank ~= "") and saved.tank or "M4 Sherman", -- tank for Auto Spawn Tanks
 	tankStatus = "Off", -- Auto Tank Help tab: what Auto Spawn Tanks is doing (or why it waits)
+	tankSpeed = math.clamp(tonumber(saved.tankSpeed) or 20, 5, 100), -- Auto Tank Help tab: speed cap while the tank drives out (studs/s)
 	autoPlane = saved.autoPlane == true, -- Auto Plane Help tab: spawn the chosen plane at the Plane Hangar
 	plane = (type(saved.plane) == "string" and saved.plane ~= "") and saved.plane or "P-51 Mustang", -- plane for Auto Spawn Planes
 	planeStatus = "Off", -- Auto Plane Help tab: what Auto Spawn Planes is doing (or why it waits)
@@ -1694,6 +1695,7 @@ local TANK = {
 	sit = nil,
 	shield = nil,
 	dropdown = nil,
+	speedSlider = nil,
 	status = nil,
 	lastStatus = "Off",
 	list = {},
@@ -2115,6 +2117,20 @@ function vui.setTank(name)
 	if TANK.dropdown and not syncing then
 		syncing = true
 		pcall(TANK.dropdown.Select, TANK.dropdown, name)
+		syncing = false
+	end
+end
+
+-- Tank Speed (Auto Tank Help tab): the speed cap while the tank drives out of the base
+-- shield. Above it the gas is released for a moment, so lower is slower and gentler.
+function vui.setTankSpeed(v)
+	v = tonumber(v) or State.tankSpeed
+	v = math.clamp(math.floor(v + 0.5), 5, 100)
+	State.tankSpeed = v
+	saved.tankSpeed = v
+	if TANK.speedSlider and not syncing then
+		syncing = true
+		pcall(TANK.speedSlider.Set, TANK.speedSlider, v)
 		syncing = false
 	end
 end
@@ -2900,6 +2916,22 @@ TANK.dropdown = TANK.tab:Dropdown({
 	end,
 })
 
+TANK.speedSlider = TANK.tab:Slider({
+	Title = "Tank Speed",
+	Desc = "5 to 100 studs/s. How fast the tank drives out of the base shield. Lower is slower and gentler",
+	Step = 1,
+	Value = {
+		Min = 5,
+		Max = 100,
+		Default = State.tankSpeed,
+	},
+	Callback = function(v)
+		if not syncing then
+			vui.setTankSpeed(v)
+		end
+	end,
+})
+
 TANK.status = TANK.tab:Paragraph({ Title = "Tank status", Desc = "Off" })
 
 ---------------------------------------------------------------------------
@@ -3220,6 +3252,7 @@ getgenv().TycoonAutoUI = {
 	setAutoTank = vui.setAutoTank,
 	setTankSit = vui.setTankSit,
 	setTank = vui.setTank,
+	setTankSpeed = vui.setTankSpeed,
 	setAutoPlane = vui.setAutoPlane,
 	setPlane = vui.setPlane,
 	setAutoStealCrates = PC.set,
@@ -5347,11 +5380,12 @@ function VEH.tick()
 						return
 					end
 					-- Seated: drive forward with the game's own vehicle controller (gas pedal). No
-					-- teleporting; the game moves the vehicle with its wheels and physics. Above
-					-- State.vehicleSpeed (the Vehicle Speed slider) the gas is released for a moment,
-					-- so it only gains a little speed.
+					-- teleporting; the game moves the vehicle with its wheels and physics. Above the
+					-- speed cap (State.tankSpeed for tanks, State.vehicleSpeed for vehicles) the gas
+					-- is released for a moment, so it only gains a little speed.
+					local cap = (kind == "tank" and State.tankSpeed) or State.vehicleSpeed
 					local okDrive, whyDrive
-					if speed > State.vehicleSpeed then
+					if speed > cap then
 						if VEH.throttle then
 							VEH.drive(false, true)
 						end
