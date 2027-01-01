@@ -876,3 +876,65 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   character put back. The tab was not viewed on screen. NOT tested live: the "Tank Garage is
   not in your base" message and the destroyed-tank respawn (the tank cannot be destroyed from
   the client).
+
+## Auto Steal Part Crates (new tab, 2027-01-01)
+
+- New tab "Auto Steal Part Crates" (WindUI Icon "package") after Auto Plane Help: toggle
+  "Auto Steal Part Crates" (saved `TycoonAutoSaved.autoStealCrates`, default OFF,
+  `TycoonAutoUI.setAutoStealCrates`), dropdown "Player Base" (`TycoonAutoUI.setStealOwner`,
+  saved `stealOwner`: "" = Any, else the crate Owner attribute), dropdown "Crate Type"
+  (`TycoonAutoUI.setStealKind`, saved `stealKind`: "Any", "Air", "Land", "Naval"; from the
+  crate model name prefix Air_ / Land_ / Naval_) and row "Steal status". Auto Farm pauses
+  while State.autoStealCrates is on. The Player Base list is "Any" + the owners of the Part
+  Crates in the server (player name, or roblox_user_<id> when that player is not in the
+  server); the sync loop calls `PC.ownerDropdown:Refresh` when the list changes. A chosen
+  owner stays in the list while it has no crate, so the choice is not lost.
+- PC table (top-level local): `PC.folder` = Workspace["Game Systems"]["Collectibles
+  Workspace"].PartCrate; `PC.kindOf`; `PC.ownersOf`; `PC.ownerIndex`; `PC.kindIndex`;
+  `PC.hold`; `PC.handCrate`; `PC.targets`; `PC.depot`; `PC.tick`; `PC.set`; `PC.setOwner`;
+  `PC.setKind`; widgets toggle / ownerDropdown / kindDropdown / status. State fields:
+  autoStealCrates, stealOwner, stealKind, stealStatus.
+- Live facts (2027-01-01, client 20444 TigerBlaze1285, base Charlie with DepotStation1):
+  - Crate models Land_<userId>, Naval_<userId>, Air_<userId>; attrs Owner (player name or
+    roblox_user_<id>), Disabled. Other bases' crates: anchored MainPart, PromptPart with
+    ProximityPrompt "Pick Up" (HoldDuration 1, MaxActivationDistance 10,
+    RequiresLineOfSight false).
+  - Pickup with `ProximityPrompt:InputHoldBegin()` then `InputHoldEnd()` (use the colon
+    call): a 1.15 s hold failed, 1.6-1.8 s worked. Then the crate stays in the folder,
+    MainPart.Anchored = false, and a Motor6D named "CrateWeld" joins Torso (Part0) to
+    MainPart (Part1); attrs change to WasStolen=true, Claimed=true, Disabled=true. The crate
+    follows the character when teleporting (offset (0,0,-2.5) behind the Torso). Own crates
+    (Owner = lp.Name) cannot be picked up. CanPickupInSeat=false; DisablePickups={"All"}:
+    one crate at a time.
+  - Depot: tycoon.PurchasedObjects.DepotStation1.CashCollectibleDepot.Persistent.
+    CratePromptPart has ProximityPrompt "DepositPrompt" (ActionText "Exchange Item For
+    Cash", ObjectText "Sell Item", HoldDuration 1, MaxActivationDistance 8; attrs
+    DepositHandlerId=Collector, CollectibleTypes "OilBarrel, PartCrate, MunitionBackpack").
+    Holding it with a crate in hand collects the crate: the weld disappears, the crate is
+    re-anchored at the depot (BarrelSlot) and later goes back to the owner's base (Owner
+    attr, Disabled=false, anchored, WasStolen cleared). GetParts stayed 0 (not used: the
+    RemoteFunction can be slow while carrying). The crate arrow "Resource Collection"
+    points to the base's CashCollectibleDepot; Steal PartCrate counts for operation quests
+    (e.g. Requirement = 5, Type = "Steal", ItemType = "PartCrate").
+- PC.tick (own loop every 0.2 s): no crate in hand -> PC.targets(hrp.Position): crates of
+  other owners (Owner ~= lp.Name), anchored, not Disabled/WasStolen/Claimed, filter
+  State.stealOwner ("" = any) and State.stealKind ("Any" = all), nearest first; teleport to
+  PromptPart.Position + (0,3,0), wait 0.6 s, PC.hold(prompt) (InputHoldBegin, wait
+  HoldDuration + 0.9 s, InputHoldEnd; fallback `fireproximityprompt`), wait 0.4 s; success
+  when PC.handCrate() == crate or (MainPart.Anchored == false and crate within 8 studs).
+  Failed crate: retry after 6 s. With a crate in hand -> depot CratePromptPart: teleport to
+  its Position + (0,3,0), wait 0.6 s, hold the depot prompt, then poll up to 2.5 s until
+  PC.handCrate() == nil and the crate is gone, anchored or WasStolen cleared; status "Stole
+  and collected <Name> (N total)." Prints: "[TycoonAuto] stole part crate <Name>",
+  "[TycoonAuto] collected stolen crate <Name>".
+- Checked live 2027-01-01 (client 20444): with Player Base = oskar123170 and Crate Type = Air:
+  "Stealing Air_5039735262..." -> "Stole Air_5039735262. Going to the depot..." ->
+  "Collecting Air_5039735262 at the depot..." -> collected (print "[TycoonAuto] collected
+  stolen crate Air_5039735262"), then "No Part Crates to steal for the chosen base or type.
+  Waiting for new ones..." (that owner's Land/Naval crates were skipped; unanchored crates
+  after = 0). With the default Any/Any the loop stole and collected Naval_9921813124,
+  Naval_2376690485 and Land_2376690485 in a row (3 total). Off: status "Off", action
+  "Idle", saved.autoStealCrates false; dropdowns set back to Any / Any (saved stealOwner "",
+  stealKind "Any"). No console errors from the script. The tab and its dropdowns were not
+  viewed on screen. NOT tested live: the "Depot Station is not in your base" message (the
+  base has DepotStation1).
