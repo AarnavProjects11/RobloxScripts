@@ -938,3 +938,17 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   stealKind "Any"). No console errors from the script. The tab and its dropdowns were not
   viewed on screen. NOT tested live: the "Depot Station is not in your base" message (the
   base has DepotStation1).
+
+## Auto Tank Help: Tank Speed (2027-01-01)
+
+- New slider "Tank Speed" in the Auto Tank Help tab (after the Tank dropdown, before Tank
+  status): 5 to 100 studs/s, saved `TycoonAutoSaved.tankSpeed` (default 20),
+  `TycoonAutoUI.setTankSpeed`, State.tankSpeed. `VEH.tick` uses it as the speed cap for
+  kind "tank" (`cap = (kind == "tank" and State.tankSpeed) or State.vehicleSpeed`); ground
+  vehicles still use Vehicle Speed and boats still use State.vehicleSpeed.
+- Checked live 2027-01-01 (client 20444, base Charlie, M4 Sherman): setTankSpeed(35 / 1000 /
+  1) -> 35 / 100 / 5 (state and saved); Tank Speed 25: "Spawning M4 Sherman..." -> "Sitting
+  in M4 Sherman..." -> "Driving M4 Sherman" at t=4.1 -> "M4 Sherman stopped outside the base
+  shield" at t=20.1; max horizontal speed while driving 26.4 studs/s (cap 25). Off -> status
+  "Off", action "Idle", saved.autoTank false; Tank Speed set back to 20. No console errors.
+  The slider was not viewed on screen.
