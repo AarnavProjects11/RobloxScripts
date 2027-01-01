@@ -138,6 +138,8 @@ local State = {
 	autoCollect = saved.autoCollect == true, -- Misc tab: teleport to every Cosmic Fragment and pick it up
 	collectStatus = "Off", -- Misc tab: what Auto Collect is doing
 	autoStealCrates = saved.autoStealCrates == true, -- Auto Steal Part Crates tab: steal foreign Part Crates and collect them at the depot
+	stealOwner = (type(saved.stealOwner) == "string") and saved.stealOwner or "", -- Auto Steal Part Crates tab: crate Owner to steal from ("" = any base)
+	stealKind = (saved.stealKind == "Air" or saved.stealKind == "Land" or saved.stealKind == "Naval") and saved.stealKind or "Any", -- Auto Steal Part Crates tab: crate kind ("Any" = all)
 	stealStatus = "Off", -- Auto Steal Part Crates tab: what it is doing (or why it waits)
 	espFragments = saved.espFragments == true, -- Misc tab: highlight the Cosmic Fragments
 	espStatus = "Off", -- Misc tab: what the ESP is doing
@@ -1832,14 +1834,89 @@ State.plane = PLANE.pick()
 -- PC.toggle / status: the tab widgets. PC.carried: the crate in the character's hands;
 -- PC.retryAt: crate -> time of the next try after a failed pickup; PC.done: crates collected
 -- since the toggle went on. The logic is below (PC.tick).
+-- PC.toggle / ownerDropdown / kindDropdown / status: the tab widgets. PC.KINDS: the choices
+-- of the Crate Type dropdown. PC.ownerNames / PC.ownerLabels: the Player Base dropdown list
+-- and label -> Owner attribute; PC.lastOwners: the list text to spot changes.
 local PC = {
 	toggle = nil,
+	ownerDropdown = nil,
+	kindDropdown = nil,
 	status = nil,
 	lastStatus = "Off",
+	lastOwners = "",
+	ownerNames = {},
+	ownerLabels = {},
 	carried = nil,
 	retryAt = {},
 	done = 0,
+	KINDS = { "Any", "Air", "Land", "Naval" },
 }
+
+function PC.folder()
+	local gs = workspace:FindFirstChild("Game Systems")
+	local cw = gs and gs:FindFirstChild("Collectibles Workspace")
+	return cw and cw:FindFirstChild("PartCrate")
+end
+
+-- Crate kind from the model name: Land_<userId> = Land, Naval_<userId> = Naval, Air_<userId> = Air.
+function PC.kindOf(model)
+	local name = model.Name
+	if string.sub(name, 1, 4) == "Air_" then
+		return "Air"
+	elseif string.sub(name, 1, 5) == "Land_" then
+		return "Land"
+	elseif string.sub(name, 1, 6) == "Naval_" then
+		return "Naval"
+	end
+	return nil
+end
+
+-- Owners (bases with crates) and the labels for the Player Base dropdown: "Any" first, then
+-- every other owner (player name, or roblox_user_<id> when that player is not in the server).
+-- The chosen owner stays in the list while it has no crate, so the choice is not lost.
+function PC.ownersOf()
+	local folder = PC.folder()
+	local seen, out = {}, {}
+	if folder then
+		for _, m in ipairs(folder:GetChildren()) do
+			local o = m:GetAttribute("Owner")
+			if type(o) == "string" and o ~= "" and o ~= lp.Name and not seen[o] then
+				seen[o] = true
+				out[#out + 1] = o
+			end
+		end
+	end
+	if State.stealOwner ~= "" and not seen[State.stealOwner] then
+		out[#out + 1] = State.stealOwner
+	end
+	table.sort(out)
+	local list = { "Any" }
+	local labels = { Any = "" }
+	for _, o in ipairs(out) do
+		list[#list + 1] = o
+		labels[o] = o
+	end
+	return list, labels
+end
+
+function PC.ownerIndex(list)
+	local want = State.stealOwner == "" and "Any" or State.stealOwner
+	for i, n in ipairs(list) do
+		if n == want then
+			return i
+		end
+	end
+	return 1
+end
+
+function PC.kindIndex(kind)
+	for i, n in ipairs(PC.KINDS) do
+		if n == kind then
+			return i
+		end
+	end
+	return 1
+end
 
 local toggleComplete, toggleRebirth, toggleRespawn, toggleRepair
 local buyDropdown, speedSlider
@@ -2250,6 +2327,44 @@ PC.set = function(on)
 	if PC.toggle and not syncing then
 		syncing = true
 		pcall(PC.toggle.Set, PC.toggle, on)
+		syncing = false
+	end
+end
+
+-- Player Base dropdown: steal only from this owner's base ("Any" = every other base).
+PC.setOwner = function(choice)
+	if type(choice) ~= "string" then
+		return
+	end
+	local key = choice == "Any" and "" or choice
+	State.stealOwner = key
+	saved.stealOwner = key
+	if PC.ownerDropdown and not syncing then
+		syncing = true
+		pcall(PC.ownerDropdown.Select, PC.ownerDropdown, choice)
+		syncing = false
+	end
+end
+
+-- Crate Type dropdown: "Any", "Air", "Land" or "Naval".
+PC.setKind = function(choice)
+	if type(choice) ~= "string" then
+		return
+	end
+	local known = false
+	for _, n in ipairs(PC.KINDS) do
+		if n == choice then
+			known = true
+		end
+	end
+	if not known then
+		return
+	end
+	State.stealKind = choice
+	saved.stealKind = choice
+	if PC.kindDropdown and not syncing then
+		syncing = true
+		pcall(PC.kindDropdown.Select, PC.kindDropdown, choice)
 		syncing = false
 	end
 end
@@ -2850,6 +2965,33 @@ PC.toggle = PC.tab:Toggle({
 	end,
 })
 
+PC.ownerNames, PC.ownerLabels = PC.ownersOf()
+PC.lastOwners = table.concat(PC.ownerNames, ",")
+
+PC.ownerDropdown = PC.tab:Dropdown({
+	Title = "Player Base",
+	Desc = "Steal Part Crates only from this player's base. Any = every other base with Part Crates",
+	Values = PC.ownerNames,
+	Value = PC.ownerIndex(PC.ownerNames),
+	Callback = function(choice)
+		if not syncing then
+			PC.setOwner(choice)
+		end
+	end,
+})
+
+PC.kindDropdown = PC.tab:Dropdown({
+	Title = "Crate Type",
+	Desc = "Steal only this type of Part Crate. Any = Air, Land and Naval",
+	Values = PC.KINDS,
+	Value = PC.kindIndex(State.stealKind),
+	Callback = function(choice)
+		if not syncing then
+			PC.setKind(choice)
+		end
+	end,
+})
+
 PC.status = PC.tab:Paragraph({ Title = "Steal status", Desc = "Off" })
 
 ---------------------------------------------------------------------------
@@ -3002,6 +3144,16 @@ conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 		kui.lastList = nowList
 		pcall(kui.player.Refresh, kui.player, nowNames)
 	end
+	-- Keep the Player Base dropdown of the Auto Steal Part Crates tab in step with the crates.
+	local ownerNames, ownerLabels = PC.ownersOf()
+	local ownerList = table.concat(ownerNames, ",")
+	if ownerList ~= PC.lastOwners then
+		PC.lastOwners = ownerList
+		PC.ownerNames, PC.ownerLabels = ownerNames, ownerLabels
+		if PC.ownerDropdown then
+			pcall(PC.ownerDropdown.Refresh, PC.ownerDropdown, ownerNames)
+		end
+	end
 	if State.collectStatus ~= lastCollectStatus then
 		lastCollectStatus = State.collectStatus
 		collectStatusPara:SetDesc(State.collectStatus)
@@ -3071,6 +3223,8 @@ getgenv().TycoonAutoUI = {
 	setAutoPlane = vui.setAutoPlane,
 	setPlane = vui.setPlane,
 	setAutoStealCrates = PC.set,
+	setStealOwner = PC.setOwner,
+	setStealKind = PC.setKind,
 	setAutoCollect = setAutoCollect,
 	setEspFragments = setEspFragments,
 	setPlayerEsp = PE.set,
@@ -5600,20 +5754,14 @@ function PC.hold(prompt)
 	local dur = math.max(tonumber(prompt.HoldDuration) or 1, 0.2)
 	local ok = pcall(function()
 		if prompt.InputHoldBegin and prompt.InputHoldEnd then
-			prompt.InputHoldBegin()
-			task.wait(dur + 0.6)
-			prompt.InputHoldEnd()
+			prompt:InputHoldBegin()
+			task.wait(dur + 0.9)
+			prompt:InputHoldEnd()
 		elseif type(fireproximityprompt) == "function" then
 			fireproximityprompt(prompt)
 		end
 	end)
 	return ok
-end
-
-function PC.folder()
-	local gs = workspace:FindFirstChild("Game Systems")
-	local cw = gs and gs:FindFirstChild("Collectibles Workspace")
-	return cw and cw:FindFirstChild("PartCrate")
 end
 
 -- The crate in the character's hands: the game joins it to the Torso with the joint named
@@ -5653,7 +5801,9 @@ function PC.targets(origin)
 		local owner = m:GetAttribute("Owner")
 		local main = m:FindFirstChild("MainPart")
 		local mark = m:GetAttribute("Disabled") == true or m:GetAttribute("WasStolen") == true or m:GetAttribute("Claimed") == true
-		if owner and owner ~= lp.Name and not mark and main and main:IsA("BasePart") and main.Anchored then
+		local okOwner = State.stealOwner == "" or owner == State.stealOwner
+		local okKind = State.stealKind == "Any" or PC.kindOf(m) == State.stealKind
+		if owner and owner ~= lp.Name and okOwner and okKind and not mark and main and main:IsA("BasePart") and main.Anchored then
 			local promptPart = m:FindFirstChild("PromptPart")
 			local prompt = promptPart and promptPart:FindFirstChildOfClass("ProximityPrompt")
 			if promptPart and prompt then
@@ -5746,8 +5896,20 @@ function PC.tick()
 			hrp3.AssemblyLinearVelocity = Vector3.zero
 		end
 		PC.hold(prompt)
-		task.wait(0.5)
-		if PC.handCrate() == nil or carried.Parent == nil then
+		-- Collected: the crate is gone, back on a slot (anchored) or no longer marked as stolen.
+		-- The game needs a moment after the prompt for that, so check for up to 2.5 s.
+		local done = false
+		local t0 = os.clock()
+		while os.clock() - t0 < 2.5 do
+			local left = PC.handCrate()
+			local main = carried.Parent and carried:FindFirstChild("MainPart")
+			if left == nil and (carried.Parent == nil or main == nil or main.Anchored == true or carried:GetAttribute("WasStolen") ~= true) then
+				done = true
+				break
+			end
+			task.wait(0.1)
+		end
+		if done then
 			PC.done = PC.done + 1
 			PC.carried = nil
 			State.stealStatus = "Stole and collected " .. carried.Name .. " (" .. PC.done .. " total)."
@@ -5764,7 +5926,7 @@ function PC.tick()
 	-- Nothing in hand: go to the nearest Part Crate of another base and hold its Pick Up prompt.
 	local list = PC.targets(hrp.Position)
 	if #list == 0 then
-		State.stealStatus = "No Part Crates to steal. Waiting for new ones..."
+		State.stealStatus = "No Part Crates to steal" .. ((State.stealOwner ~= "" or State.stealKind ~= "Any") and " for the chosen base or type" or "") .. ". Waiting for new ones..."
 		if not State.running then
 			State.action = "Steal: waiting for crates"
 		end
@@ -5798,7 +5960,9 @@ function PC.tick()
 	end
 	task.wait(0.4)
 	local main = target.model.Parent and target.model:FindFirstChild("MainPart")
-	if PC.handCrate() == target.model or (main and main.Anchored == false) then
+	local _, hrp3 = getChar()
+	local near = main and hrp3 and (main.Position - hrp3.Position).Magnitude < 8
+	if PC.handCrate() == target.model or (main and main.Anchored == false and near) then
 		PC.carried = target.model
 		PC.retryAt[target.model] = nil
 		State.stealStatus = "Stole " .. target.model.Name .. ". Going to the depot..."
