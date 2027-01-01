@@ -5,8 +5,8 @@
 	options), "Auto Vehicle Help" (ground vehicle toggles, vehicle status and the same options
 	for ground vehicles), "Auto Tank Help" (tank spawn toggle, tank dropdown, tank status and
 	the same options for tanks at the Tank Garage), "Auto Plane Help" (plane spawn toggle, plane
-	dropdown, plane status and the shield toggle; the plane is not driven), "Auto Steal Part
-	Crates" (steal the Part Crates of other bases and collect them at your Depot Station),
+	dropdown, plane status and the shield toggle; the plane is not driven), 	"Auto Steal Part
+	Crates" (steal the Part Crates of other bases and drop them in your own factory for parts),
 	"Misc" (Auto Collect, ESP for Cosmic Fragments, Player ESP, FPS Boost) and "Auto Kill Help"
 	(teleport after death: far from the base or a default place, or TP to a player).
 	The old script (tycoon_autocomplete.lua) stays as it is; this file is the v2 copy.
@@ -140,7 +140,7 @@ local State = {
 	killHelpStatus = "Off", -- Auto Kill Help tab: what Auto Kill Help is doing
 	autoCollect = saved.autoCollect == true, -- Misc tab: teleport to every Cosmic Fragment and pick it up
 	collectStatus = "Off", -- Misc tab: what Auto Collect is doing
-	autoStealCrates = saved.autoStealCrates == true, -- Auto Steal Part Crates tab: steal foreign Part Crates and collect them at the depot
+	autoStealCrates = saved.autoStealCrates == true, -- Auto Steal Part Crates tab: steal foreign Part Crates and drop them in the own factory for parts
 	stealOwner = (type(saved.stealOwner) == "string") and saved.stealOwner or "", -- Auto Steal Part Crates tab: crate Owner to steal from ("" = any base)
 	stealKind = (saved.stealKind == "Air" or saved.stealKind == "Land" or saved.stealKind == "Naval") and saved.stealKind or "Any", -- Auto Steal Part Crates tab: crate kind ("Any" = all)
 	stealStatus = "Off", -- Auto Steal Part Crates tab: what it is doing (or why it waits)
@@ -2328,7 +2328,7 @@ local function setAutoCollect(on)
 end
 
 -- Auto Steal Part Crates (Auto Steal Part Crates tab): teleport to Part Crates of other
--- bases, pick them up and collect them at the Depot Station. The logic is below (PC.tick).
+-- bases, pick them up and drop them in the own factory for parts. The logic is below (PC.tick).
 PC.set = function(on)
 	on = on and true or false
 	State.autoStealCrates = on
@@ -3020,7 +3020,7 @@ PC.tab:Section({ Title = "Auto Steal Part Crates" })
 
 PC.toggle = PC.tab:Toggle({
 	Title = "Auto Steal Part Crates",
-	Desc = "Teleport to the Part Crates of other bases, pick them up and collect them at your Depot Station. One crate at a time. Auto Farm pauses while it is on",
+	Desc = "Teleport to the Part Crates of other bases, pick them up and drop them in your own factory to turn them into parts. One crate at a time. It waits when your factory has no room for a full crate. Auto Farm pauses while it is on",
 	Value = State.autoStealCrates,
 	Callback = function(v)
 		if not syncing then
@@ -5891,23 +5891,71 @@ function PC.targets(origin)
 	return list
 end
 
--- The collection spot of the Depot Station: Persistent.CratePromptPart holds the prompt
--- "Exchange Item For Cash" that collects a carried Part Crate (checked live).
-function PC.depot()
+-- The own factory for a crate kind ("Air", "Land", "Naval"): the PurchasedObjects model with
+-- the attribute PartCrateSpawner = kind, e.g. "Factory Air Vehicles" (attributes PartResource
+-- and PartCrateSpawner). A stolen crate dropped at its SpawnPoint is collected as parts
+-- (checked live: +5 parts = the Config value MaxPartsPerCrate). A crate dropped when the
+-- factory has no room is eaten for no parts (checked live at 15/15), so PC.tick waits first.
+function PC.factory(kind)
 	local ty = getTycoon()
 	if not ty then
 		return nil, "Waiting for your base..."
 	end
 	local objs = ty:FindFirstChild("PurchasedObjects")
-	local station = objs and objs:FindFirstChild("DepotStation1")
-	local depot = station and station:FindFirstChild("CashCollectibleDepot")
-	local pers = depot and depot:FindFirstChild("Persistent")
-	local part = (pers and pers:FindFirstChild("CratePromptPart")) or (depot and depot:FindFirstChild("CratePromptPart"))
-	local prompt = part and part:FindFirstChildOfClass("ProximityPrompt")
-	if not part or not prompt then
-		return nil, "Depot Station is not in your base. Buy Depot Station in the base first."
+	local f = nil
+	if objs and kind then
+		for _, o in ipairs(objs:GetChildren()) do
+			if o:GetAttribute("PartCrateSpawner") == kind then
+				f = o
+				break
+			end
+		end
 	end
-	return part, prompt
+	local spot = f and f:FindFirstChild("SpawnPoint")
+	if not spot or not spot:IsA("BasePart") then
+		return nil, "Your base has no " .. tostring(kind) .. " vehicle factory. Buy it in the base first."
+	end
+	return spot, f
+end
+
+-- Parts of the own factory of a kind, from its display label ("7 / 15" = parts / max).
+-- Returns nil when the label is missing or not a number pair.
+function PC.parts(kind)
+	local spot, f = PC.factory(kind)
+	if not spot or not f then
+		return nil
+	end
+	local disp = f:FindFirstChild("Display1", true)
+	local bar = disp and disp:FindFirstChild("ProgressBar", true)
+	local label = bar and bar:FindFirstChild("Label")
+	local cur, max = label and string.match(tostring(label.Text), "^(%d+)%s*/%s*(%d+)")
+	return tonumber(cur), tonumber(max)
+end
+
+-- Room for a full crate (5 parts) in the own factory of a kind; info is " (7/15)".
+function PC.room(kind)
+	local cur, max = PC.parts(kind)
+	if not cur or not max then
+		return 5, ""
+	end
+	return max - cur, " (" .. cur .. "/" .. max .. ")"
+end
+
+-- Drop the crate in the hands with the game's own Drop remote (CollectibleService RF
+-- RequestCollectibleDrop; checked live: returns true). The server keeps it only when the
+-- character stands in the own matching factory; the crate model is removed and parts added.
+function PC.drop()
+	local rs = game:GetService("ReplicatedStorage")
+	local svc = rs.Packages.Knit.Services:FindFirstChild("CollectibleService")
+	local rf = svc and svc:FindFirstChild("RF")
+	local drop = rf and rf:FindFirstChild("RequestCollectibleDrop")
+	if not drop then
+		return false, "no RequestCollectibleDrop"
+	end
+	local ok, res = pcall(function()
+		return drop:InvokeServer()
+	end)
+	return ok and res == true, res
 end
 
 -- One step of Auto Steal Part Crates, called from its own loop.
@@ -5938,10 +5986,19 @@ function PC.tick()
 	local carried = PC.handCrate()
 	if carried then
 		PC.carried = carried
-		-- Take the crate to the Depot Station and hold its Exchange prompt.
-		local part, prompt = PC.depot()
-		if not part then
-			State.stealStatus = tostring(prompt)
+		-- Take the crate to the own factory of its kind and drop it there for parts.
+		local kind = PC.kindOf(carried)
+		local spot, f = PC.factory(kind)
+		if not spot then
+			State.stealStatus = tostring(f)
+			return
+		end
+		local room, info = PC.room(kind)
+		if room < 5 then
+			State.stealStatus = tostring(kind) .. " parts are full" .. info .. ". Spawn vehicles to make room. Waiting..."
+			if not State.running then
+				State.action = "Steal: waiting for factory room"
+			end
 			return
 		end
 		local _, hrp2, hum2 = getChar()
@@ -5949,9 +6006,9 @@ function PC.tick()
 			State.stealStatus = "Waiting for respawn..."
 			return
 		end
-		State.stealStatus = "Collecting " .. carried.Name .. " at the depot..."
+		State.stealStatus = "Collecting " .. carried.Name .. " at the " .. kind .. " factory..."
 		if not State.running then
-			State.action = "Steal: collecting at the depot"
+			State.action = "Steal: collecting at the factory"
 		end
 		if hum2 and hum2.SeatPart then
 			pcall(function()
@@ -5960,36 +6017,36 @@ function PC.tick()
 			task.wait(0.2)
 		end
 		hrp2.AssemblyLinearVelocity = Vector3.zero
-		hrp2.CFrame = CFrame.new(part.Position + Vector3.new(0, 3, 0))
-		task.wait(0.6)
+		hrp2.CFrame = CFrame.new(spot.Position + Vector3.new(0, 5, 0))
+		task.wait(0.5)
 		local _, hrp3 = getChar()
 		if hrp3 then
 			hrp3.AssemblyLinearVelocity = Vector3.zero
 		end
-		PC.hold(prompt)
-		-- Collected: the crate is gone, back on a slot (anchored) or no longer marked as stolen.
-		-- The game needs a moment after the prompt for that, so check for up to 2.5 s.
+		local ok, res = PC.drop()
+		-- Collected: the factory takes the crate and the crate model is removed (checked live:
+		-- within 1 s). Wait up to 2.5 s for that.
 		local done = false
-		local t0 = os.clock()
-		while os.clock() - t0 < 2.5 do
-			local left = PC.handCrate()
-			local main = carried.Parent and carried:FindFirstChild("MainPart")
-			if left == nil and (carried.Parent == nil or main == nil or main.Anchored == true or carried:GetAttribute("WasStolen") ~= true) then
-				done = true
-				break
+		if ok then
+			local t0 = os.clock()
+			while os.clock() - t0 < 2.5 do
+				if carried.Parent == nil or carried:FindFirstChild("MainPart") == nil then
+					done = true
+					break
+				end
+				task.wait(0.1)
 			end
-			task.wait(0.1)
 		end
 		if done then
 			PC.done = PC.done + 1
 			PC.carried = nil
-			State.stealStatus = "Stole and collected " .. carried.Name .. " (" .. PC.done .. " total)."
+			State.stealStatus = "Stole " .. carried.Name .. ": +5 " .. kind .. " parts" .. info .. " (" .. PC.done .. " total)."
 			if not State.running then
 				State.action = "Steal: collected " .. carried.Name
 			end
-			print("[TycoonAuto] collected stolen crate " .. carried.Name)
+			print("[TycoonAuto] collected stolen crate " .. carried.Name .. " at the " .. kind .. " factory (+5 parts)")
 		else
-			State.stealStatus = carried.Name .. ": the depot did not collect it. Retrying..."
+			State.stealStatus = carried.Name .. ": the factory did not collect it (" .. tostring(res) .. "). Retrying..."
 		end
 		return
 	end
@@ -6005,14 +6062,32 @@ function PC.tick()
 	end
 	local now = os.clock()
 	local target = nil
+	local blocked = nil
+	local rooms = {}
 	for _, c in ipairs(list) do
 		if (PC.retryAt[c.model] or 0) <= now then
-			target = c
-			break
+			local kind = PC.kindOf(c.model)
+			if rooms[kind] == nil then
+				local r, inf = PC.room(kind)
+				rooms[kind] = { r, inf }
+			end
+			if rooms[kind][1] >= 5 then
+				target = c
+				break
+			elseif not blocked then
+				blocked = tostring(kind) .. " parts are full" .. rooms[kind][2]
+			end
 		end
 	end
 	if not target then
-		State.stealStatus = string.format("%d Part Crates left. Retrying...", #list)
+		if blocked then
+			State.stealStatus = blocked .. ". Spawn vehicles to make room. Waiting..."
+			if not State.running then
+				State.action = "Steal: waiting for factory room"
+			end
+		else
+			State.stealStatus = string.format("%d Part Crates left. Retrying...", #list)
+		end
 		return
 	end
 	State.stealStatus = "Stealing " .. target.model.Name .. "..."
@@ -6036,9 +6111,9 @@ function PC.tick()
 	if PC.handCrate() == target.model or (main and main.Anchored == false and near) then
 		PC.carried = target.model
 		PC.retryAt[target.model] = nil
-		State.stealStatus = "Stole " .. target.model.Name .. ". Going to the depot..."
+		State.stealStatus = "Stole " .. target.model.Name .. ". Going to the " .. tostring(PC.kindOf(target.model)) .. " factory..."
 		if not State.running then
-			State.action = "Steal: going to the depot"
+			State.action = "Steal: going to the factory"
 		end
 		print("[TycoonAuto] stole part crate " .. target.model.Name)
 	else
