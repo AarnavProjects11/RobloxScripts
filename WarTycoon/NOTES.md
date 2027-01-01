@@ -993,3 +993,55 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   InputHoldEnd for 1.5 s, also with fireproximityprompt), so the on direction of the prompt is
   unconfirmed; the off direction (ActionText "Disable" -> press -> "Enable") is confirmed.
   The toggle and its status row were not viewed on screen.
+
+## Auto Steal Part Crates: collect at the own factory for parts (2027-01-01, replaces the Depot Station sale)
+
+- Change: a stolen Part Crate is no longer sold at the Depot Station. It is now taken to the
+  own factory of its kind and dropped there, which converts it into parts of that kind.
+- Live facts (2027-01-01, client 20444, base Charlie):
+  - Own factory models: ty.PurchasedObjects children with attribute PartCrateSpawner = Air /
+    Land / Naval (Factory Air Vehicles, Factory Land Vehicles, Factory Naval Vehicles; also
+    attribute PartResource). Each has SpawnPoint (e.g. Air at 1224.2,153.8,-2608.4, Land at
+    1217.8,153.8,-2576.1), Display1 (SurfaceGui "AIR PARTS", ProgressBar.Label "7 / 15" =
+    parts / max), CratePath attachments 1-4, conveyors.
+  - Parts: ReplicatedStorage.Packages.Knit.Services.PartsService.RF.GetParts /
+    GetMaxParts :InvokeServer("Air"|"Land"|"Naval") = parts / max (both 0.3 s when not
+    carrying). PartsService.GetParts() with no key = 0. The factory display label matches
+    GetParts (read without a remote: Label.Text "14 / 15").
+  - Dropping a stolen crate in the own factory: hold the crate and call
+    ReplicatedStorage.Packages.Knit.Services.CollectibleService.RF.RequestCollectibleDrop
+    :InvokeServer() at SpawnPoint.Position + (0,5,0) (returns true). The crate model is
+    removed (Parent = nil) within 1 s and the parts count of that kind goes up by +5
+    (Config Properties.MaxPartsPerCrate = 5; checked Air 1 -> 6 and Land at full).
+  - A crate dropped when the factory is full (15/15) is eaten for no parts (Land stayed
+    15/15, crate removed). So the script waits for room for a full 5-part crate before it
+    drops.
+  - The crate in hand is dropped by the game on death (Pickup.DropOnDeath = true) and goes
+    back to the owner's base (Owner attr unchanged, WasStolen cleared).
+- Script (PC table, no new top-level locals): PC.depot is gone. New PC.factory(kind) = own
+  factory SpawnPoint (nil + message when the factory is missing); PC.parts(kind) = parts,
+  max from the Display1 ProgressBar Label; PC.room(kind) = max - parts and " (cur/max)";
+  PC.drop() = RequestCollectibleDrop InvokeServer, true when accepted.
+  PC.tick with a crate in hand: kind = PC.kindOf(crate); no own factory -> message;
+  room < 5 -> status "<Kind> parts are full (cur/max). Spawn vehicles to make room.
+  Waiting..." (the crate stays in hand); else teleport to the factory SpawnPoint +
+  (0,5,0), wait 0.5 s, PC.drop(), wait up to 2.5 s for the crate model to go away ->
+  status "Stole <Name>: +5 <Kind> parts (cur/max) (N total)." and print
+  "[TycoonAuto] collected stolen crate <Name> at the <Kind> factory (+5 parts)".
+  PC.tick without a crate: targets whose kind has room >= 5 are picked first; when no
+  target has room -> status "<Kind> parts are full (cur/max). Spawn vehicles to make room.
+  Waiting..." and action "Steal: waiting for factory room". After a pickup the status is
+  "Stole <Name>. Going to the <Kind> factory..." and action "Steal: going to the factory".
+  Toggle description and header comment now say the crates go to the own factory.
+- Checked live 2027-01-01 (client 20444, base Charlie; Air parts 0/15 at the start, the
+  user's Auto Spawn Planes on): with the toggle on, Player Base Any and Crate Type Air the
+  script stole and collected Air_3303090935, Air_9921813124, Air_2386247011,
+  Air_9946013452, Air_10967699065, Air_6199385459, Air_5641310915 and others at the Air
+  factory (console prints "[TycoonAuto] collected stolen crate <Name> at the Air factory
+  (+5 parts)"). The Air count went up and down because Auto Spawn Planes spawned P-51
+  Mustangs (each costs Air parts; one print "plane P-51 Mustang not spawned: not enough
+  parts"). One "Air_3303090935: pickup failed. Retry in 6 s." appeared and the next try
+  collected it. After the test the script values were put back: autoStealCrates false,
+  stealOwner "Lixi1712", stealKind "Air", autoPlane stayed true; status "Off".
+  NOT tested live: the room < 5 wait message and the "no <Kind> vehicle factory" message.
+  The tab and its texts were not viewed on screen.
