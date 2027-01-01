@@ -952,3 +952,44 @@ The old script stays as it is. Both use the same `TycoonAutoSaved` / `TycoonAuto
   shield" at t=20.1; max horizontal speed while driving 26.4 studs/s (cap 25). Off -> status
   "Off", action "Idle", saved.autoTank false; Tank Speed set back to 20. No console errors.
   The slider was not viewed on screen.
+
+## Auto Plane Help: Turn Off C-RAM with Auto Help (new toggle, 2027-01-01)
+
+- New toggle "Turn Off C-RAM with Auto Help" in the Auto Plane Help tab (after the shield
+  toggle, before the Plane dropdown), plus row "C-RAM status": saved
+  `TycoonAutoSaved.cramOff` (default OFF), `TycoonAutoUI.setCramOff`, State.cramOff /
+  State.cramStatus. While Auto Spawn Planes is on (and this toggle is on) the base C-RAM is
+  turned off; it is not turned back on.
+- C-RAM facts (live 2027-01-01, client 20444, base Charlie):
+  - Model: tycoon.PurchasedObjects.CRAM.CRAM (attrs DefenseType=CRAM, ArtilleryID,
+    ShootStraight, Cooling, Overheat, BulletCount, DepressionLimit). Children: Broken
+    (BoolValue), Health (NumberValue, 800 when healthy, -1 when broken), RepairCost
+    (NumberValue 50000), and prompts: PromptPart.CRAM and PromptPartBottom.CRAM
+    ("Repair $ 50,000", object "C-RAM", hold 1.5), DisablePart.Disable (object "C-RAM",
+    hold 0.5, maxdist 8), Gunner Seat.CRAMSeat ("Use", hold 0.5).
+  - Broken C-RAM: Broken=true, Health=-1, Repair prompts enabled, Disable prompt enabled=false.
+    Holding the Repair prompt (1.5 s) fixed it: cash -50,000, Broken=false, Health=800, Repair
+    prompts disabled, Disable prompt enabled=true, ActionText "Disable".
+  - Holding DisablePart.Disable (0.5 s) turns the C-RAM off: ActionText changes from
+    "Disable" to "Enable" and the prompt stays enabled; Gunner Seat prompt enabled. So the
+    toggle state is read from the prompt ActionText ("Disable" = on, "Enable" = off).
+- PLANE.cramOf(ty) returns the CRAM model + Disable prompt; PLANE.cramTick runs in the loop
+  with shieldTick every 0.3 s: cramOff off -> "Off (the C-RAM is not changed)"; autoPlane off
+  -> "C-RAM is on."/"C-RAM is off." + " Waiting for Auto Spawn Planes."; broken -> "C-RAM is
+  broken. Repair it first."; already off (ActionText "Enable") -> "C-RAM is off."; else
+  teleport to DisablePart.Position + (0,3,0), wait 0.6 s, InputHoldBegin, wait HoldDuration
+  + 0.7 s, InputHoldEnd, put the character back, then "C-RAM turned off." and print
+  "[TycoonAuto] C-RAM turned off". PLANE.cramRetryAt / PLANE.cramBusy hold the retry time
+  and busy flag (top-level local limit: the chunk was at the 200 register limit, so the new
+  helpers are PLANE fields).
+- Checked live 2027-01-01 (client 20444): the new script loaded via execute-file with no
+  errors: State.cramOff false, State.cramStatus "Off (the C-RAM is not changed)",
+  TycoonAutoUI.setCramOff is a function. The CRAM was repaired for $50,000 and left OFF with
+  the manual prompt test (Disable -> Enable). The toggle itself (cramOff on + Auto Spawn
+  Planes on) was NOT seen turning the C-RAM off live: the client VM got wedged (responsive
+  false, "Luau VM is probably wedged") after a teleport to the C-RAM prompt, and the
+  character was moved back to the base spawn between tries. Trying to press the "Enable"
+  prompt again did not turn the C-RAM back on (ActionText stayed "Enable" with InputHoldBegin/
+  InputHoldEnd for 1.5 s, also with fireproximityprompt), so the on direction of the prompt is
+  unconfirmed; the off direction (ActionText "Disable" -> press -> "Enable") is confirmed.
+  The toggle and its status row were not viewed on screen.
