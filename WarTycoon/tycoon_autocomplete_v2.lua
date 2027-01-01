@@ -130,6 +130,8 @@ local State = {
 	planeStatus = "Off", -- Auto Plane Help tab: what Auto Spawn Planes is doing (or why it waits)
 	shieldOff = saved.shieldOff ~= false, -- Auto Help tab: turn the base shield off while Auto Spawn Boats or Auto Buy Dock is on
 	shieldStatus = "Off", -- Auto Help tab: what the shield toggle is doing (or why it waits)
+	cramOff = saved.cramOff == true, -- Auto Plane Help tab: turn the base C-RAM off while Auto Spawn Planes is on
+	cramStatus = "Off", -- Auto Plane Help tab: what the C-RAM toggle is doing (or why it waits)
 	autoResetDowned = saved.autoResetDowned ~= false, -- Auto Help tab: reset the character at once when downed
 	autoKillHelp = saved.autoKillHelp == true, -- Auto Kill Help tab: after respawn, teleport to the default place (far from the base when none is set)
 	tpPlayer = saved.tpPlayer == true, -- Auto Kill Help tab: TP to the chosen player after death (and stay with them) instead of the default place
@@ -2436,6 +2438,23 @@ local function setShieldOff(on)
 	end
 end
 
+-- Turn Off C-RAM with Auto Help (Auto Plane Help tab): when on, the base C-RAM is turned off
+-- (its Disable prompt) while Auto Spawn Planes is on. It does not turn the C-RAM back on.
+-- PLANE.cramRetryAt / PLANE.cramBusy: retry time after a failed try and the busy flag.
+PLANE.cramRetryAt = 0
+PLANE.cramBusy = false
+PLANE.setCramOff = function(on)
+	on = on and true or false
+	State.cramOff = on
+	saved.cramOff = on
+	PLANE.cramRetryAt = 0
+	if PLANE.cram and not syncing then
+		syncing = true
+		pcall(PLANE.cram.Set, PLANE.cram, on)
+		syncing = false
+	end
+end
+
 local function setBoat(name)
 	if type(name) ~= "string" or not BOAT_SET[name] then
 		return
@@ -2964,6 +2983,17 @@ PLANE.shield = PLANE.tab:Toggle({
 	end,
 })
 
+PLANE.cram = PLANE.tab:Toggle({
+	Title = "Turn Off C-RAM with Auto Help",
+	Desc = "While Auto Spawn Planes is on, turn the base C-RAM off (hold its Disable prompt). It does not turn the C-RAM back on",
+	Value = State.cramOff,
+	Callback = function(v)
+		if not syncing then
+			PLANE.setCramOff(v)
+		end
+	end,
+})
+
 PLANE.dropdown = PLANE.tab:Dropdown({
 	Title = "Plane",
 	Desc = "Plane to spawn at the Plane Hangar",
@@ -2977,6 +3007,8 @@ PLANE.dropdown = PLANE.tab:Dropdown({
 })
 
 PLANE.status = PLANE.tab:Paragraph({ Title = "Plane status", Desc = "Off" })
+
+PLANE.cramPara = PLANE.tab:Paragraph({ Title = "C-RAM status", Desc = "Off" })
 
 ---------------------------------------------------------------------------
 -- Tab: Auto Steal Part Crates
@@ -3169,6 +3201,10 @@ conns[#conns + 1] = RunService.Heartbeat:Connect(function()
 		PC.lastStatus = State.stealStatus
 		PC.status:SetDesc(State.stealStatus)
 	end
+	if State.cramStatus ~= PLANE.cramLast then
+		PLANE.cramLast = State.cramStatus
+		PLANE.cramPara:SetDesc(State.cramStatus)
+	end
 	-- Keep the Player dropdown in step with the players in the server.
 	local nowNames = kui.names()
 	local nowList = table.concat(nowNames, ",")
@@ -3238,6 +3274,7 @@ getgenv().TycoonAutoUI = {
 	setSitInBoat = setSitInBoat,
 	setAutoDock = setAutoDock,
 	setShieldOff = setShieldOff,
+	setCramOff = PLANE.setCramOff,
 	setAutoResetDowned = setAutoResetDowned,
 	setKillHelp = setKillHelp,
 	setTpPlayer = kui.setTpPlayer,
@@ -6104,6 +6141,105 @@ local function shieldTick()
 	shieldBusy = false
 end
 
+-- The base C-RAM (Counter-Rocket, Artillery, Mortar): PurchasedObjects.CRAM.CRAM. Its
+-- DisablePart.Disable ProximityPrompt turns it off (HoldDuration 0.5): the ActionText is
+-- "Disable" while the C-RAM is on and "Enable" after it is off. The prompt is disabled while
+-- the C-RAM is broken (Broken.Value = true, Repair $ 50,000) or on cooldown. Checked live.
+function PLANE.cramOf(ty)
+	local objs = ty and ty:FindFirstChild("PurchasedObjects")
+	local root = objs and objs:FindFirstChild("CRAM")
+	local c = root and root:FindFirstChild("CRAM")
+	local part = c and c:FindFirstChild("DisablePart")
+	local prompt = part and part:FindFirstChild("Disable")
+	if part and prompt and prompt:IsA("ProximityPrompt") then
+		return c, prompt
+	end
+	return nil
+end
+
+-- One step of Turn Off C-RAM with Auto Help, called from its own loop.
+function PLANE.cramTick()
+	local ty = getTycoon()
+	if not State.cramOff then
+		State.cramStatus = "Off (the C-RAM is not changed)"
+		return
+	end
+	if not State.autoPlane then
+		local _, pr = PLANE.cramOf(ty)
+		local on = pr and pr.Enabled and string.find(string.lower(tostring(pr.ActionText)), "disable") ~= nil
+		State.cramStatus = (on and "C-RAM is on." or "C-RAM is off.") .. " Waiting for Auto Spawn Planes."
+		return
+	end
+	if State.rebirthing then
+		State.cramStatus = "Waiting for Rebirth..."
+		return
+	end
+	local c, prompt = PLANE.cramOf(ty)
+	if not c then
+		State.cramStatus = "C-RAM is not in your base."
+		return
+	end
+	local action = string.lower(tostring(prompt.ActionText))
+	if string.find(action, "enable") ~= nil then
+		State.cramStatus = "C-RAM is off."
+		return
+	end
+	if not prompt.Enabled then
+		local broken = c:FindFirstChild("Broken")
+		if broken and broken:IsA("BoolValue") and broken.Value then
+			State.cramStatus = "C-RAM is broken. Repair it first."
+		else
+			State.cramStatus = "Waiting for the C-RAM prompt..."
+		end
+		return
+	end
+	if os.clock() < PLANE.cramRetryAt or PLANE.cramBusy then
+		return
+	end
+	local char, hrp, hum = getChar()
+	if not char or not hrp or not hum or hum.SeatPart then
+		State.cramStatus = "Waiting for the character..."
+		return
+	end
+	PLANE.cramBusy = true
+	State.cramStatus = "Turning the C-RAM off..."
+	local back = hrp.CFrame
+	local part = prompt.Parent
+	local ok = pcall(function()
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.CFrame = CFrame.new(part.Position + Vector3.new(0, 3, 0))
+		task.wait(0.6)
+		prompt:InputHoldBegin()
+		task.wait(math.max(tonumber(prompt.HoldDuration) or 0.5, 0.2) + 0.7)
+		prompt:InputHoldEnd()
+	end)
+	task.wait(0.15)
+	local char2, hrp2, hum2 = getChar()
+	if char2 == char and hrp2 and not (hum2 and hum2.SeatPart) then
+		hrp2.AssemblyLinearVelocity = Vector3.zero
+		hrp2.CFrame = back
+	end
+	local off = false
+	for _ = 1, 15 do
+		if string.find(string.lower(tostring(prompt.ActionText)), "enable") ~= nil then
+			off = true
+			break
+		end
+		task.wait(0.1)
+	end
+	if not ok then
+		State.cramStatus = "C-RAM prompt failed. Retry in 1 s."
+		PLANE.cramRetryAt = os.clock() + 1
+	elseif off then
+		State.cramStatus = "C-RAM turned off."
+		print("[TycoonAuto] C-RAM turned off")
+	else
+		State.cramStatus = "C-RAM did not turn off. Retry in 1 s."
+		PLANE.cramRetryAt = os.clock() + 1
+	end
+	PLANE.cramBusy = false
+end
+
 local function main()
 	State.lastBuyAt = os.clock()
 	while not State.destroyed do
@@ -6162,10 +6298,11 @@ task.spawn(function()
 	end
 end)
 
--- Turn Off Shield with Auto Help has its own loop too.
+-- Turn Off Shield and Turn Off C-RAM with Auto Help have their own loop too.
 task.spawn(function()
 	while not State.destroyed do
 		pcall(shieldTick)
+		pcall(PLANE.cramTick)
 		task.wait(0.3)
 	end
 end)
